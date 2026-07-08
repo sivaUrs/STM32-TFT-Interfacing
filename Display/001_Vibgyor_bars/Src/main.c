@@ -22,45 +22,78 @@
   #warning "FPU is not initialized, but the project is compiling for an FPU. Please initialize the FPU before use."
 #endif
 
+#include <stdio.h>
 #include "stm32f407xx.h"
 #include "reg_util.h"
+#include "bsp_lcd.h"
+
+
+extern lcd_context_t g_lcd_context;
+
 
 void SystemClockSetup();
+void LCD_fill_display_with_vibgyor();
+void LCD_display_portrait_image_whole_screen(const uint8_t *image, size_t size_in_bytes);
+void LCD_display_portrait_image_in_landscape_mode(const uint8_t *image, const uint16_t img_w, const uint16_t img_h );
+void LCD_display_portrait_bottom_up(const uint8_t *image, const uint16_t img_w, const uint16_t img_h);
+void LCD_display_portrait_top_bottom(const uint8_t *image, const uint16_t img_w, const uint16_t img_h);
+
 
 int main(void)
 {
+	unsigned int i;
+
 	SystemClockSetup();
+
+	LCD_Init();
+
+	g_lcd_context.ori.orientation = PORTRAIT;
+
+	LCD_set_orientation(&g_lcd_context);
+
+
+	LCD_fill_display_with_vibgyor();
+
+	for(i = 0; i < 2000000; i++);
+
 
 	GPIOD->MODER |= GPIO_MODER_MODER12_0; // Green LED, set pin 12 as output
 	GPIOD->MODER |= GPIO_MODER_MODER13_0; // Orange LED, set pin 13 as output
 	GPIOD->MODER |= GPIO_MODER_MODER14_0; // Red LED, set pin 14 as output
 	GPIOD->MODER |= GPIO_MODER_MODER15_0; // Blue LED, set pin 15 as output
 
-	unsigned int i;
+//	LCD_set_background(&g_lcd_context, WHITE);
 
     /* Loop forever */
 	for(;;){
 
 		// Turn on LEDs
-		GPIOD->BSRR = 1<<12; // Set the BSRR bit 12 to 1 to turn respective LED on
-		GPIOD->BSRR = 1<<13; // Set the BSRR bit 13 to 1 to turn respective LED on
-		GPIOD->BSRR = 1<<14; // Set the BSRR bit 14 to 1 to turn respective LED on
-		GPIOD->BSRR = 1<<15; // Set the BSRR bit 15 to 1 to turn respective LED on
+		GPIOD->BSRR |= 1<<12; // Set the BSRR bit 12 to 1 to turn respective LED on
+		GPIOD->BSRR |= 1<<13; // Set the BSRR bit 13 to 1 to turn respective LED on
+		GPIOD->BSRR |= 1<<14; // Set the BSRR bit 14 to 1 to turn respective LED on
+		GPIOD->BSRR |= 1<<15; // Set the BSRR bit 15 to 1 to turn respective LED on
+
 
 		// Delay
-		for(i = 0; i < 2000000; i++){
-
-		} // Loop repeats 2,000,000 implementing a delay
+		for(i = 0; i < 2000000; i++);
+		// Delay
+		for(i = 0; i < 2000000; i++);
+		// Delay
+		for(i = 0; i < 2000000; i++);
 
 		// Turn off LEDs
-		GPIOD->BSRR = 1<<(12+16); // Set the BSRR bit 12 + 16 to 1 to turn respective LED off
-		GPIOD->BSRR = 1<<(13+16); // Set the BSRR bit 13 + 16 to 1 to turn respective LED off
-		GPIOD->BSRR = 1<<(14+16); // Set the BSRR bit 14 + 16 to 1 to turn respective LED off
-		GPIOD->BSRR = 1<<(15+16); // Set the BSRR bit 15 + 16 to 1 to turn respective LED off
+		GPIOD->BSRR |= 1<<(12+16); // Set the BSRR bit 12 + 16 to 1 to turn respective LED off
+		GPIOD->BSRR |= 1<<(13+16); // Set the BSRR bit 13 + 16 to 1 to turn respective LED off
+		GPIOD->BSRR |= 1<<(14+16); // Set the BSRR bit 14 + 16 to 1 to turn respective LED off
+		GPIOD->BSRR |= 1<<(15+16); // Set the BSRR bit 15 + 16 to 1 to turn respective LED off
+
 
 		// Delay
-		for(i = 0; i < 2000000; i++){} // Loop repeats 2,000,000 implementing a delay
-
+		for(i = 0; i < 2000000; i++);
+		// Delay
+		for(i = 0; i < 2000000; i++);
+		// Delay
+		for(i = 0; i < 2000000; i++);
 	}
 }
 
@@ -119,4 +152,153 @@ void SystemClockSetup(void)
 
 	/*Enabling the clock to port D*/
 	REG_SET_BIT(pRCC->AHB1ENR, RCC_AHB1ENR_GPIODEN_Pos);
+}
+
+void LCD_display_portrait_top_bottom(const uint8_t *image, const uint16_t img_w, const uint16_t img_h)
+{
+	uint8_t line_step_size = 1;
+	uint32_t iterations = img_h / line_step_size;
+	uint32_t remainder = img_h % line_step_size;
+	uint32_t image_size_in_pixels = 0;
+	uint32_t i = 0, temp = 0;
+
+	for(i = 1; i <= (iterations + remainder); i++)
+	{
+		uint32_t height = (line_step_size *i);
+
+		if(i >= iterations)
+		{
+			temp = (i == iterations) ? (i) : (temp);
+			height = ((i-temp) + (temp * line_step_size));
+		}
+		g_lcd_context.area.x1.whole = 0;
+		g_lcd_context.area.y1.whole = 0;
+		g_lcd_context.area.x2.whole = PORTRAIT_ACTIVE_WIDTH - 1;
+		g_lcd_context.area.y2.whole = height - 1;
+
+		image_size_in_pixels = ( height * PORTRAIT_ACTIVE_WIDTH);
+		uint32_t img_offset = ((img_w * img_h * 2) - (height * PORTRAIT_ACTIVE_WIDTH * 2));
+
+		uint8_t *buff_offset = (uint8_t *)(image + img_offset);
+		LCD_display_image(buff_offset, image_size_in_pixels, (const lcd_context_t *)&g_lcd_context);
+	}
+}
+
+void LCD_display_portrait_bottom_up(const uint8_t *image, const uint16_t img_w, const uint16_t img_h)
+{
+	uint16_t step = 200;
+	uint8_t height_step_size = PORTRAIT_ACTIVE_HEIGHT/step;
+	uint8_t remainder_10s = PORTRAIT_ACTIVE_HEIGHT%step;
+//	uint32_t remainder_1s = remainder_10s % height_step_size;
+	uint32_t image_size_in_pixels = 0;
+	uint16_t i;
+	g_lcd_context.ori.orientation = PORTRAIT;
+
+	for(i = 1; i <= step; i++)
+	{
+		g_lcd_context.area.x1.whole = 0;
+		g_lcd_context.area.y1.whole = (PORTRAIT_ACTIVE_HEIGHT - (height_step_size * i)-1);
+		g_lcd_context.area.x2.whole = PORTRAIT_ACTIVE_WIDTH - 1;
+		g_lcd_context.area.y2.whole = PORTRAIT_ACTIVE_HEIGHT - 1;
+		image_size_in_pixels = height_step_size * i * img_w;
+
+		LCD_display_image(image, image_size_in_pixels, (const lcd_context_t *)&g_lcd_context);
+
+	}
+
+	if(remainder_10s > 0)
+	{
+		uint32_t  count = remainder_10s / height_step_size;
+
+		uint32_t offset = height_step_size * step;
+		for(i = 1; i <= count; i++ )
+		{
+			g_lcd_context.area.x1.whole = 0;
+			g_lcd_context.area.y1.whole = (PORTRAIT_ACTIVE_HEIGHT - (offset + (i * height_step_size )))-1;
+			g_lcd_context.area.x2.whole = PORTRAIT_ACTIVE_WIDTH - 1;
+			g_lcd_context.area.y2.whole = PORTRAIT_ACTIVE_HEIGHT - 1;
+			image_size_in_pixels = (offset +  (i * height_step_size)) * img_w;
+
+			LCD_display_image(image, image_size_in_pixels, (const lcd_context_t *)&g_lcd_context);
+		}
+	}
+	return;
+}
+
+void LCD_display_portrait_image_in_landscape_mode(const uint8_t *image, const uint16_t img_w, const uint16_t img_h )
+{
+
+	image += 14400;  // trim the white area in the portrait image. 30 lines * 240 pixels * 2 bytes each.
+
+	uint16_t img_offset_width = (LANDSCAPE_ACTIVE_WIDTH-img_w)/2;
+
+	g_lcd_context.area.x1.whole = img_offset_width;
+	g_lcd_context.area.y1.whole = 0;
+	g_lcd_context.area.x2.whole = img_offset_width + img_w -1;
+	g_lcd_context.area.y2.whole = (img_h > LANDSCAPE_ACTIVE_HEIGHT) ?  (LANDSCAPE_ACTIVE_HEIGHT-1) : (img_h -1);
+
+	size_t size_in_pixels = (img_h  > LANDSCAPE_ACTIVE_HEIGHT) ? (LANDSCAPE_ACTIVE_HEIGHT * img_w ) :(img_w * img_h ) ;
+
+	g_lcd_context.ori.orientation = LANDSCAPE;
+	LCD_set_orientation(&g_lcd_context);
+
+	LCD_display_image(image, size_in_pixels, (const lcd_context_t *)&g_lcd_context);
+}
+
+
+void LCD_display_portrait_image_whole_screen(const uint8_t *image,  size_t size_in_bytes)
+{
+	g_lcd_context.area.x1.whole = 0;
+	g_lcd_context.area.y1.whole = 0;
+	g_lcd_context.area.x2.whole = PORTRAIT_ACTIVE_WIDTH - 1;
+	g_lcd_context.area.y2.whole = PORTRAIT_ACTIVE_HEIGHT - 1;
+
+	LCD_display_image(image, size_in_bytes/2, (const lcd_context_t *)&g_lcd_context);
+}
+
+void LCD_fill_display_with_vibgyor()
+{
+	uint16_t height = 0, width = 0,total_height=0;
+	uint8_t i;
+	lcd_area_t area = {0};
+	word y1={0};
+	COLOR colors[7] = {VIOLET, INDIGO, BLUE, GREEN, YELLOW, ORANGE, RED};
+
+	if(g_lcd_context.ori.orientation == PORTRAIT)
+	{
+		total_height = PORTRAIT_ACTIVE_HEIGHT;
+		height = (PORTRAIT_ACTIVE_HEIGHT/7);
+		width  =  PORTRAIT_ACTIVE_WIDTH-1;
+	}
+	else if(g_lcd_context.ori.orientation == LANDSCAPE)
+	{
+		total_height = LANDSCAPE_ACTIVE_HEIGHT;
+		height = (LANDSCAPE_ACTIVE_HEIGHT/7);
+		width  =  LANDSCAPE_ACTIVE_WIDTH-1;
+	}
+
+	for(i = 0; i < 7; i++ )
+	{
+		area.x1.whole = 0;
+		area.y1.whole = y1.whole;
+
+		area.x2.whole =  width;
+		area.y2.whole =  (y1.whole + height)-1;
+
+		LCD_display_area_set(&area);
+		LCD_fill_background(&area,colors[i]);
+
+		y1.whole = y1.whole + height;
+	}
+
+	if(y1.whole < total_height)
+	{
+		area.x1.whole = 0;
+		area.y1.whole = y1.whole;
+		area.x2.whole = width;
+		area.y2.whole = total_height-1;
+
+		LCD_display_area_set(&area);
+		LCD_fill_background(&area,colors[i]);
+	}
 }
