@@ -1,6 +1,12 @@
+#include "dma_lcd.h"
 #include "bsp_lcd.h"
 #include "reg_util.h"
 #include "ili9341_reg.h"
+
+
+#ifdef SPI_LCD_TRANSFER_VIA_DMA
+extern volatile bool dma_done;
+#endif
 
 lcd_context_t g_lcd_context = {0};
 #define BUFF_SIZE  (1 * 1024)
@@ -107,6 +113,11 @@ void LCD_SPI_Init()
 	REG_CLR_BIT(SPI->CR1, SPI_CR1_CPOL_Pos); // clock polarity 0 when clock is idle
 	REG_CLR_BIT(SPI->CR1, SPI_CR1_CPHA_Pos); // clock phase first clock transition edge is first data capture edge.
 	REG_CLR_BIT(SPI->CR2, SPI_CR2_FRF_Pos); // Selected SPI Motorola mode.
+
+#ifdef SPI_LCD_TRANSFER_VIA_DMA
+	REG_SET_BIT(SPI->CR2, SPI_CR2_TXDMAEN_Pos); // Enable DMA
+	REG_CLR_BIT(SPI->CR2, SPI_CR2_TXEIE_Pos); // Make sure SPI interrupt is disabled
+#endif
 }
 
 void LCD_SPI_Enable()
@@ -385,48 +396,62 @@ void LCD_display_image(const uint8_t *buffer, uint32_t len_in_pixels, const lcd_
 		len_in_pixels = TOTAL_ACTIVE_AREA;
 	}
 
-#if 0
-	uint32_t outer_loop = len_in_pixels/BUFF_SIZE; //outer loop runs with .pixels
-	uint32_t remaining = len_in_pixels % BUFF_SIZE;
-	uint32_t inner_loop = BUFF_SIZE * 2; //inner loop runs with bytes/
-	uint32_t offset = 0;
-	rgb565_t *out;
-#endif
-
     LCD_display_area_set(&context->area);
     LCD_send_write_gram_cmd();
 
-    LCD_write_graphic_data_2x(buffer, len_in_pixels);
+//    LCD_write_graphic_data_2x(buffer, len_in_pixels);
 
-
-#if 0
-
-	for (uint32_t i = 0; i < outer_loop; i++)
-	{
-		out = img_buff;
-		for(uint32_t j = 0; j < inner_loop; j+= 2)
-		{
-			out->bytes.bytes.lsb = buffer[offset + j];
-			out->bytes.bytes.msb = buffer[offset + j + 1];
-			out++;
-		}
-		LCD_write_graphic_data(img_buff, BUFF_SIZE);
-		offset += inner_loop;
-	}
-
-	if( remaining > 0)
-	{
-		out = img_buff;
-		for(uint32_t j = 0; j < (remaining * 2); j+=2)
-		{
-			out->bytes.bytes.lsb = buffer[offset + j];
-			out->bytes.bytes.msb = buffer[offset + j + 1];
-			out++;
-		}
-		LCD_write_graphic_data(img_buff, remaining);
-	}
-#endif
+    LCD_write_graphic_data_dma(buffer,  len_in_pixels);
 }
+
+#ifdef SPI_LCD_TRANSFER_VIA_DMA
+
+void LCD_write_graphic_data_dma(const uint8_t *buffer8, uint32_t len)
+{
+	if(buffer8 == NULL)
+		return;
+
+	if(dma_done == false)
+		return;
+
+	dma_done = false;
+
+	__disable_spi();
+	__spi_set_dff_16bit();
+	__enable_spi();
+
+	LCD_CSX_LOW();  //enabling the LCD for SPI
+
+	dma_lcd_transfer_configure(buffer8, len);
+
+	REG_SET_BIT(SPI->CR2, SPI_CR2_TXDMAEN_Pos);
+
+}
+
+void LCD_dma_wait(void)
+{
+    while(!dma_done);
+    __disable_spi();
+    LCD_CSX_HIGH();
+    __spi_set_dff_8bit();
+    __enable_spi();
+}
+
+
+bool LCD_dma_transfer_status_check()
+{
+	if(dma_done == true)
+	{
+		__disable_spi();
+		LCD_CSX_HIGH();
+		__spi_set_dff_8bit();
+		__enable_spi();
+
+		return true;
+	}
+	return false;
+}
+#endif
 
 void LCD_write_graphic_data_2x(const uint8_t *buffer8, uint32_t len)
 {
@@ -449,7 +474,6 @@ void LCD_write_graphic_data_2x(const uint8_t *buffer8, uint32_t len)
 		while(!REG_READ_BIT(SPI->SR, SPI_SR_TXE_Pos));
 		REG_WRITE(SPI->DR, *buffer16);
 		buffer16++;
-
 	}
 
 	__disable_spi();
@@ -465,7 +489,6 @@ void LCD_write_graphic_data(rgb565_t *buffer, uint32_t len)
 	__disable_spi();
 	__spi_set_dff_16bit();
 	__enable_spi();
-
 
 	LCD_CSX_LOW();
 
@@ -493,6 +516,10 @@ void LCD_Init()
 	LCD_SPI_Enable();
 	LCD_Reset();
 	LCD_Config();
+
+#ifdef SPI_LCD_TRANSFER_VIA_DMA
+	dma_lcd_init();
+#endif
 
 }
 

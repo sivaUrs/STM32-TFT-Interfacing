@@ -17,3 +17,12 @@ Release/
 .settings/language.settings.xml
 .metadata/
 .metadata/
+
+# IDE files in every project
+**/.settings/language.settings.xml
+
+# Local backups
+backup_*/
+*.before_*
+README_v1.md
+Claude outputs/

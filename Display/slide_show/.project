@@ -3,6 +3,7 @@
 	<name>slide_show</name>
 	<comment></comment>
 	<projects>
+		<project>bsp_lcd</project>
 	</projects>
 	<buildSpec>
 		<buildCommand>
