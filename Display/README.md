@@ -6,11 +6,13 @@ A register-level display driver and graphics projects for the **STM32F407VG** mi
 
 ## 🎬 Demo
 
-*Slideshow application cycling images on the ILI9341 panel:*
+*v1.0 — slideshow application cycling images on the ILI9341 panel (polled SPI):*
 
 <img src="output_video/slide_show.gif" width="240" alt="Slideshow demo on ILI9341"/>
 
-<!-- TODO: record the v2.0 DMA transitions and add output_video/slide_show_dma.gif here -->
+*v2.0 — DMA slide transitions (top→bottom, bottom→top, right→left, left→right), chosen at random by the hardware TRNG:*
+
+<img src="output_video/slide_show_dma.gif" width="240" alt="DMA slideshow with slide transitions on ILI9341"/>
 
 *VIBGYOR color-bar test pattern:*
 
