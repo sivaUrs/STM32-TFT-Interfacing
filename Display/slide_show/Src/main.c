@@ -24,20 +24,28 @@
 
 #include <stdio.h>
 #include <stdbool.h>
+#include <stdlib.h>
+#include <time.h>
 #include "stm32f407xx.h"
 #include "reg_util.h"
 #include "bsp_lcd.h"
+#include "rng.h"
 
 
 extern lcd_context_t g_lcd_context;
-extern const uint8_t iniyaal[240*308*2];
-extern const uint8_t pavithiran[240*308*2];
+extern const uint8_t iniyaal[240*320*2];
+extern const uint8_t pavithiran[240*320*2];
+
 
 void SystemClockSetup();
 void LCD_display_portrait_image_whole_screen(const uint8_t *image, size_t size_in_bytes);
 void LCD_display_portrait_image_in_landscape_mode(const uint8_t *image, const uint16_t img_w, const uint16_t img_h );
-void LCD_display_portrait_bottom_up(const uint8_t *image, const uint16_t img_w, const uint16_t img_h);
-void LCD_display_portrait_top_bottom(const uint8_t *image, const uint16_t img_w, const uint16_t img_h);
+//void LCD_display_portrait_bottom_up(const uint8_t *image, const uint16_t img_w, const uint16_t img_h);
+//void LCD_display_portrait_top_bottom(const uint8_t *image, const uint16_t img_w, const uint16_t img_h);
+void LCD_display_portrait_top_bottom_dma(const uint8_t *image, const uint16_t img_w, const uint16_t img_h, bool *slide_show_done);
+void LCD_display_portrait_bottom_up_dma(const uint8_t *image, const uint16_t img_w, const uint16_t img_h, bool *slide_show_done);
+void LCD_display_portrait_right_to_left_dma(const uint8_t *image, const uint16_t img_w, const uint16_t img_h, bool *slide_done);
+void LCD_display_portrait_left_to_right_dma(const uint8_t *image, const uint16_t img_w, const uint16_t img_h, bool *slide_done);
 
 
 void delay()
@@ -52,7 +60,12 @@ void delay()
 int main(void)
 {
 	unsigned int i;
-	bool slide_from_top = true; // true - from top, false - from bottom
+//	bool slid_from_top = false;
+
+	const uint8_t *images[2] = {pavithiran, iniyaal};
+	bool done = false;
+	uint8_t index = 0;
+
 
 	SystemClockSetup();
 
@@ -60,32 +73,35 @@ int main(void)
 
 	g_lcd_context.ori.orientation = PORTRAIT;
 
-	LCD_set_orientation(&g_lcd_context);
-
 	for(i = 0; i < 2000000; i++);
-
 
 	GPIOD->MODER |= GPIO_MODER_MODER12_0; // Green LED, set pin 12 as output
 	GPIOD->MODER |= GPIO_MODER_MODER13_0; // Orange LED, set pin 13 as output
 	GPIOD->MODER |= GPIO_MODER_MODER14_0; // Red LED, set pin 14 as output
 	GPIOD->MODER |= GPIO_MODER_MODER15_0; // Blue LED, set pin 15 as output
 
+//	LCD_set_orientation(&g_lcd_context);
+//	LCD_set_background(&g_lcd_context, WHITE);
+//	LCD_display_portrait_image_whole_screen(iniyaal, sizeof(iniyaal));
+//	delay();
+
+//	g_lcd_context.ori.orientation = LANDSCAPE;
+//	LCD_set_orientation(&g_lcd_context);
+//	LCD_set_background(&g_lcd_context, WHITE);
+//	LCD_display_portrait_image_in_landscape_mode(iniyaal, 240, 320);
+//	delay();
+
 	LCD_set_background(&g_lcd_context, WHITE);
-
-
-	LCD_display_portrait_image_whole_screen(iniyaal, sizeof(iniyaal));
-	delay();
-	g_lcd_context.ori.orientation = LANDSCAPE;
-	LCD_set_orientation(&g_lcd_context);
-	LCD_set_background(&g_lcd_context, WHITE);
-	LCD_display_portrait_image_in_landscape_mode(iniyaal, 240, 308);
-	delay();
-
 	g_lcd_context.ori.orientation = PORTRAIT;
 	LCD_set_orientation(&g_lcd_context);
 
+	uint32_t rotate = 1;
+	rng_init();                 /* hardware TRNG (needs PLLQ = 48 MHz) */
+	srand(rng_get());           /* time(NULL) has no clock here: seed from the TRNG */
+
     /* Loop forever */
-	for(;;){
+	for(;;)
+	{
 
 		// Turn on LEDs
 		GPIOD->BSRR |= 1<<12; // Set the BSRR bit 12 to 1 to turn respective LED on
@@ -93,12 +109,49 @@ int main(void)
 		GPIOD->BSRR |= 1<<14; // Set the BSRR bit 14 to 1 to turn respective LED on
 		GPIOD->BSRR |= 1<<15; // Set the BSRR bit 15 to 1 to turn respective LED on
 
-		if(!slide_from_top)
-			LCD_display_portrait_top_bottom(iniyaal, 240, 308);
-		else
-			LCD_display_portrait_bottom_up(iniyaal, 240, 308);
+//		if(!slide_from_top)
+//			LCD_display_portrait_top_bottom(iniyaal, 240, 320);
+//		else
+//			LCD_display_portrait_bottom_up(iniyaal, 240, 320);
+//		delay();
 
-		delay();
+
+
+		if(LCD_dma_transfer_status_check())
+		{
+			if(!done)
+			{
+
+					switch(rotate)
+					{
+						case 1:
+							LCD_display_portrait_top_bottom_dma(images[index], 240, 320, &done);
+							break;
+						case 2:
+							LCD_display_portrait_bottom_up_dma(images[index], 240, 320, &done);
+							break;
+						case 3:
+							LCD_display_portrait_right_to_left_dma(images[index], 240, 320, &done);
+							break;
+						case 4:
+							LCD_display_portrait_left_to_right_dma(images[index], 240, 320, &done);
+							break;
+						default:
+							break;
+					}
+			}
+			else
+			{
+				done = false;
+				index++;
+				if(index >= 2)
+					index = 0;
+
+				delay();
+				rotate = ((rand() % 4) + 1);
+			}
+		}
+
 
 		// Turn off LEDs
 		GPIOD->BSRR |= 1<<(12+16); // Set the BSRR bit 12 + 16 to 1 to turn respective LED off
@@ -106,15 +159,11 @@ int main(void)
 		GPIOD->BSRR |= 1<<(14+16); // Set the BSRR bit 14 + 16 to 1 to turn respective LED off
 		GPIOD->BSRR |= 1<<(15+16); // Set the BSRR bit 15 + 16 to 1 to turn respective LED off
 
-		if(!slide_from_top)
-			LCD_display_portrait_top_bottom(pavithiran, 240, 308);
-		else
-			LCD_display_portrait_bottom_up(pavithiran, 240, 308);
-
-
-		slide_from_top = !slide_from_top;
-
-		delay();
+//		if(!slide_from_top)
+//			LCD_display_portrait_top_bottom(pavithiran, 240, 320);
+//		else
+//			LCD_display_portrait_bottom_up(pavithiran, 240, 320);
+//		delay();
 	}
 }
 
@@ -142,6 +191,7 @@ void SystemClockSetup(void)
 	REG_SET_VAL(pRCC->PLLCFGR, 16U, RCC_PLLCFGR_PLLM_Msk, RCC_PLLCFGR_PLLM_Pos);  /*PLL_M*/
 	REG_SET_VAL(pRCC->PLLCFGR, 336U, RCC_PLLCFGR_PLLN_Msk, RCC_PLLCFGR_PLLN_Pos);  /*PLL_N*/
 	REG_SET_VAL(pRCC->PLLCFGR, 0U, RCC_PLLCFGR_PLLP_Msk, RCC_PLLCFGR_PLLP_Pos);  /*PLL_P*/
+	REG_SET_VAL(pRCC->PLLCFGR, 7U, 0xFU, RCC_PLLCFGR_PLLQ_Pos);  /*PLL_Q = 7 -> 336/7 = 48 MHz for RNG (and USB/SDIO)*/
 
     /* configure AHB and APBx prescalers*/
 	REG_SET_VAL(pRCC->CFGR, RCC_CFGR_HPRE_DIV1,  RCC_CFGR_HPRE_Msk,  RCC_CFGR_HPRE_Pos); /* HCLK 168MHZ no division*/
@@ -175,75 +225,211 @@ void SystemClockSetup(void)
 	REG_SET_BIT(pRCC->AHB1ENR, RCC_AHB1ENR_GPIODEN_Pos);
 }
 
-void LCD_display_portrait_top_bottom(const uint8_t *image, const uint16_t img_w, const uint16_t img_h)
+void LCD_display_portrait_top_bottom_dma(const uint8_t *image, const uint16_t img_w, const uint16_t img_h, bool *slide_done)
 {
-	uint8_t line_step_size = 1;
-	uint32_t iterations = img_h / line_step_size;
-	uint32_t remainder = img_h % line_step_size;
-	uint32_t image_size_in_pixels = 0;
-	uint32_t i = 0, temp = 0;
 
-	for(i = 1; i <= (iterations + remainder); i++)
+	uint32_t iterations = img_h;
+	static uint32_t i = 1;
+	uint32_t partial_size_in_pixels;
+	uint32_t img_size_in_bytes =  (img_w * img_h * 2); //2bytes per pixel
+
+	if(i <= iterations)
 	{
-		uint32_t height = (line_step_size *i);
-
-		if(i >= iterations)
-		{
-			temp = (i == iterations) ? (i) : (temp);
-			height = ((i-temp) + (temp * line_step_size));
-		}
 		g_lcd_context.area.x1.whole = 0;
 		g_lcd_context.area.y1.whole = 0;
 		g_lcd_context.area.x2.whole = PORTRAIT_ACTIVE_WIDTH - 1;
-		g_lcd_context.area.y2.whole = height - 1;
+		g_lcd_context.area.y2.whole = i;
 
-		image_size_in_pixels = ( height * PORTRAIT_ACTIVE_WIDTH);
-		uint32_t img_offset = ((img_w * img_h * 2) - (height * PORTRAIT_ACTIVE_WIDTH * 2));
+		partial_size_in_pixels = (i * PORTRAIT_ACTIVE_WIDTH);
+		uint32_t img_offset = (img_size_in_bytes - (partial_size_in_pixels * 2));
 
 		uint8_t *buff_offset = (uint8_t *)(image + img_offset);
-		LCD_display_image(buff_offset, image_size_in_pixels, (const lcd_context_t *)&g_lcd_context);
+		LCD_display_image(buff_offset, partial_size_in_pixels, (const lcd_context_t *)&g_lcd_context);
+
+		i+=2;
+
+	}
+	else
+	{
+		i = 1;
+		*slide_done = true;
 	}
 }
 
-void LCD_display_portrait_bottom_up(const uint8_t *image, const uint16_t img_w, const uint16_t img_h)
+void LCD_display_portrait_bottom_up_dma(const uint8_t *image, const uint16_t img_w, const uint16_t img_h, bool *slide_done)
 {
-	uint16_t step = 200;
-	uint8_t height_step_size = PORTRAIT_ACTIVE_HEIGHT/step;
-	uint8_t remainder_10s = PORTRAIT_ACTIVE_HEIGHT%step;
+	uint32_t iterations = PORTRAIT_ACTIVE_HEIGHT;
 	uint32_t image_size_in_pixels = 0;
-	uint16_t i;
+	static uint16_t i = 1;
 	g_lcd_context.ori.orientation = PORTRAIT;
 
-	for(i = 1; i <= step; i++)
+	if(i <= iterations)
 	{
 		g_lcd_context.area.x1.whole = 0;
-		g_lcd_context.area.y1.whole = (PORTRAIT_ACTIVE_HEIGHT - (height_step_size * i)-1);
+		g_lcd_context.area.y1.whole = ((PORTRAIT_ACTIVE_HEIGHT - i)-1);
 		g_lcd_context.area.x2.whole = PORTRAIT_ACTIVE_WIDTH - 1;
 		g_lcd_context.area.y2.whole = PORTRAIT_ACTIVE_HEIGHT - 1;
-		image_size_in_pixels = height_step_size * i * img_w;
+		image_size_in_pixels = i * img_w;
 
 		LCD_display_image(image, image_size_in_pixels, (const lcd_context_t *)&g_lcd_context);
 
+		i+=2;
 	}
-
-	if(remainder_10s > 0)
+	else
 	{
-		uint32_t  count = remainder_10s / height_step_size;
-
-		uint32_t offset = height_step_size * step;
-		for(i = 1; i <= count; i++ )
-		{
-			g_lcd_context.area.x1.whole = 0;
-			g_lcd_context.area.y1.whole = (PORTRAIT_ACTIVE_HEIGHT - (offset + (i * height_step_size )))-1;
-			g_lcd_context.area.x2.whole = PORTRAIT_ACTIVE_WIDTH - 1;
-			g_lcd_context.area.y2.whole = PORTRAIT_ACTIVE_HEIGHT - 1;
-			image_size_in_pixels = (offset +  (i * height_step_size)) * img_w;
-
-			LCD_display_image(image, image_size_in_pixels, (const lcd_context_t *)&g_lcd_context);
-		}
+		i = 1;
+		*slide_done = true;
 	}
 	return;
 }
+
+/* ------------------------------------------------------------------------
+ * Horizontal slides (column by column).
+ * Two column buffers (ping-pong): the CPU fills one while the DMA is still
+ * sending the other, so a buffer is never overwritten during its transfer.
+ * ---------------------------------------------------------------------- */
+#define H_SLIDE_STEP   4                                   /* columns added per step */
+
+static uint16_t h_col_buf[2][PORTRAIT_ACTIVE_HEIGHT];
+static uint8_t  h_buf_sel = 0;
+
+/* copy image column 'src_col' and draw it at screen column 'dst_x' */
+static void lcd_send_image_column(const uint16_t *img16, uint16_t img_w, uint16_t img_h,
+                                  uint16_t src_col, uint16_t dst_x)
+{
+	uint16_t *buf = h_col_buf[h_buf_sel];
+
+	for(uint32_t row = 0; row < img_h; row++)              /* fill the FREE buffer      */
+		buf[row] = img16[(row * img_w) + src_col];
+
+	g_lcd_context.area.x1.whole = dst_x;                   /* 1-pixel-wide window       */
+	g_lcd_context.area.x2.whole = dst_x;
+	g_lcd_context.area.y1.whole = 0;
+	g_lcd_context.area.y2.whole = img_h - 1;
+
+	LCD_dma_wait();                                        /* previous column finished  */
+	LCD_display_image((const uint8_t *)buf, img_h, (const lcd_context_t *)&g_lcd_context);
+
+	h_buf_sel ^= 1U;                                       /* next time use the other   */
+}
+
+/* image enters from the LEFT edge and moves right */
+void LCD_display_portrait_left_to_right_dma(const uint8_t *image, const uint16_t img_w, const uint16_t img_h, bool *slide_done)
+{
+	static uint16_t columns = H_SLIDE_STEP;                /* visible columns           */
+	const uint16_t *img16 = (const uint16_t *)image;
+	g_lcd_context.ori.orientation = PORTRAIT;
+
+	if(columns == 0)                                       /* previous call drew all    */
+	{
+		columns = H_SLIDE_STEP;
+		*slide_done = true;
+		return;
+	}
+
+	/* screen x = 0..columns-1 shows image columns (img_w - columns) .. img_w-1 */
+	for(uint16_t x = 0; x < columns; x++)
+		lcd_send_image_column(img16, img_w, img_h, (img_w - columns) + x, x);
+
+	if(columns == img_w)                      columns = 0;      /* last step done       */
+	else if(columns + H_SLIDE_STEP >= img_w)  columns = img_w;  /* last step: full width */
+	else                                      columns += H_SLIDE_STEP;
+}
+
+/* image enters from the RIGHT edge and moves left */
+void LCD_display_portrait_right_to_left_dma(const uint8_t *image, const uint16_t img_w, const uint16_t img_h, bool *slide_done)
+{
+	static uint16_t columns = H_SLIDE_STEP;
+	const uint16_t *img16 = (const uint16_t *)image;
+	g_lcd_context.ori.orientation = PORTRAIT;
+
+	if(columns == 0)
+	{
+		columns = H_SLIDE_STEP;
+		*slide_done = true;
+		return;
+	}
+
+	/* screen x = (W - columns) .. W-1 shows image columns 0 .. columns-1 */
+	for(uint16_t c = 0; c < columns; c++)
+		lcd_send_image_column(img16, img_w, img_h, c, (PORTRAIT_ACTIVE_WIDTH - columns) + c);
+
+	if(columns == img_w)                      columns = 0;
+	else if(columns + H_SLIDE_STEP >= img_w)  columns = img_w;
+	else                                      columns += H_SLIDE_STEP;
+}
+
+//void LCD_display_portrait_bottom_up(const uint8_t *image, const uint16_t img_w, const uint16_t img_h)
+//{
+//	uint16_t step = 200;
+//	uint8_t height_step_size = PORTRAIT_ACTIVE_HEIGHT/step;
+//	uint8_t remainder_10s = PORTRAIT_ACTIVE_HEIGHT%step;
+//	uint32_t image_size_in_pixels = 0;
+//	uint16_t i;
+//	g_lcd_context.ori.orientation = PORTRAIT;
+//
+//	for(i = 1; i <= step; i++)
+//	{
+//		g_lcd_context.area.x1.whole = 0;
+//		g_lcd_context.area.y1.whole = (PORTRAIT_ACTIVE_HEIGHT - (height_step_size * i)-1);
+//		g_lcd_context.area.x2.whole = PORTRAIT_ACTIVE_WIDTH - 1;
+//		g_lcd_context.area.y2.whole = PORTRAIT_ACTIVE_HEIGHT - 1;
+//		image_size_in_pixels = height_step_size * i * img_w;
+//
+//		LCD_display_image(image, image_size_in_pixels, (const lcd_context_t *)&g_lcd_context);
+//
+//	}
+//
+//	if(remainder_10s > 0)
+//	{
+//		uint32_t  count = remainder_10s / height_step_size;
+//
+//		uint32_t offset = height_step_size * step;
+//		for(i = 1; i <= count; i++ )
+//		{
+//			g_lcd_context.area.x1.whole = 0;
+//			g_lcd_context.area.y1.whole = (PORTRAIT_ACTIVE_HEIGHT - (offset + (i * height_step_size )))-1;
+//			g_lcd_context.area.x2.whole = PORTRAIT_ACTIVE_WIDTH - 1;
+//			g_lcd_context.area.y2.whole = PORTRAIT_ACTIVE_HEIGHT - 1;
+//			image_size_in_pixels = (offset +  (i * height_step_size)) * img_w;
+//
+//			LCD_display_image(image, image_size_in_pixels, (const lcd_context_t *)&g_lcd_context);
+//		}
+//	}
+//	return;
+//}
+//
+//void LCD_display_portrait_top_bottom(const uint8_t *image, const uint16_t img_w, const uint16_t img_h)
+//{
+//	uint8_t line_step_size = 1;
+//	uint32_t iterations = img_h / line_step_size;
+//	uint32_t remainder = img_h % line_step_size;
+//	uint32_t image_size_in_pixels = 0;
+//	uint32_t i = 0, temp = 0;
+//
+//	for(i = 1; i <= (iterations + remainder); i++)
+//	{
+//		uint32_t height = (line_step_size *i);
+//
+//		if(i >= iterations)
+//		{
+//			temp = (i == iterations) ? (i) : (temp);
+//			height = ((i-temp) + (temp * line_step_size));
+//		}
+//		g_lcd_context.area.x1.whole = 0;
+//		g_lcd_context.area.y1.whole = 0;
+//		g_lcd_context.area.x2.whole = PORTRAIT_ACTIVE_WIDTH - 1;
+//		g_lcd_context.area.y2.whole = height - 1;
+//
+//		image_size_in_pixels = ( height * PORTRAIT_ACTIVE_WIDTH);
+//		uint32_t img_offset = ((img_w * img_h * 2) - (height * PORTRAIT_ACTIVE_WIDTH * 2));
+//
+//		uint8_t *buff_offset = (uint8_t *)(image + img_offset);
+//		LCD_display_image(buff_offset, image_size_in_pixels, (const lcd_context_t *)&g_lcd_context);
+//	}
+//}
+
+
 
 void LCD_display_portrait_image_in_landscape_mode(const uint8_t *image, const uint16_t img_w, const uint16_t img_h )
 {

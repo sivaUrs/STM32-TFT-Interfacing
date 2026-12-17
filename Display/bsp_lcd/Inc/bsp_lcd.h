@@ -1,6 +1,7 @@
 #ifndef __BSP_LCD__H___
 #define __BSP_LCD__H___
 
+#include <stdbool.h>
 #include "stm32f407xx.h"
 
 #define GPIO_PIN_0 				0U
@@ -162,5 +163,8 @@ void LCD_write_graphic_data(rgb565_t *buffer, uint32_t len);
 void LCD_write_graphic_data_2x(const uint8_t *buffer8, uint32_t len);
 void LCD_fill_color_with_area(lcd_context_t *context, COLOR *colors);
 void LCD_display_image(const uint8_t *buffer, uint32_t len_in_pixels, const lcd_context_t *context);
+void LCD_write_graphic_data_dma(const uint8_t *buffer8, uint32_t len);
+bool LCD_dma_transfer_status_check();
+void LCD_dma_wait(void);
 
 #endif /* __BSP_LCD__H___ */
