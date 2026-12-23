@@ -1,10 +1,14 @@
-# STM32F407 Bare-Metal TFT Display Driver (ILI9341) — v2.1 with DMA
+# STM32F407 Bare-Metal TFT Display Driver (ILI9341) — v2.2 with DMA
 
 A register-level display driver and graphics projects for the **STM32F407VG** microcontroller driving an **ILI9341 TFT LCD** — written from the reference manual and datasheet **without STM32 HAL**, using ST's CMSIS device header for register definitions. The driver is packaged as a reusable BSP static library (`libbsp_lcd.a`) consumed by multiple demo applications.
 
 **New in v2.0:** pixel data is streamed to the panel by **DMA (DMA1 Stream 4 → SPI2 TX)** with a transfer-complete interrupt. The CPU only sets up each transfer and is free while the pixels are sent, so the slideshow runs as a **non-blocking super-loop** with animated slide transitions.
 
 ## 🎬 Demo
+
+*Image slideshow with DMA slide transitions:*
+
+<img src="Display/output_video/slide_show_dma.gif" width="240" alt="Sunset and night images changing on the TFT with wipe and slide transitions"/>
 
 *VIBGYOR color-bar test pattern:*
 
@@ -129,7 +133,7 @@ for(;;)
 |---|---|
 | Top → bottom | The window grows from the top of the screen; each step streams the bottom rows of the image straight from flash. |
 | Bottom → top | The window grows upwards from the bottom of the screen, streaming the top rows of the image. |
-| Right → left / left → right | The image is sent column by column into 1-pixel-wide windows. Two column buffers in RAM are used alternately (ping-pong), so the CPU fills one while the DMA sends the other. Between columns the CPU waits briefly for the DMA. |
+| Right → left / left → right | The new image is uncovered in 4-pixel-wide strips, one every 10 ms. Each strip is copied to a RAM buffer and sent by DMA. Every pixel is written only once, so the transition does not flicker. |
 
 ### Throughput
 
@@ -153,6 +157,11 @@ Projects are STM32CubeIDE projects (arm-none-eabi-gcc):
 - **Frame buffer:** a full 240×320×2 frame (150 KB) does not fit in the 128 KB of contiguous SRAM. Images are streamed from flash, and the column transitions use small strip buffers instead.
 
 ## Changelog
+
+### v2.2 — Panel variants and flicker-free wipes
+- **Panel setting:** `LCD_PANEL_ILI9342` in `bsp_lcd.h` selects between ILI9341 panels (`0`) and similar-looking ILI9342-type panels with native 320×240 layout, inverted colors and BGR order (`1`, default). If the picture is rotated by 90° with wrong colors, change this setting.
+- **Horizontal transitions:** the new image is uncovered in narrow strips and each pixel is written once, which removes the flicker.
+- New slideshow demo GIF.
 
 ### v2.1 — Fixes
 - **Clock:** the APB prescalers were never applied because already-shifted CMSIS masks were shifted a second time. APB1 now runs at 42 MHz, APB2 at 84 MHz and SPI2 at the intended 21 MHz. Added `REG_SET_FIELD` for CMSIS masks.

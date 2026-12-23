@@ -257,6 +257,10 @@ void LCD_Config()
 //	params[14]= 0x05;
 //	LCD_Write_Data(params, 15);
 
+#if LCD_PANEL_ILI9342
+	LCD_Write_Cmd(ILI9341_DINVON); //this panel shows inverted colors by default
+#endif
+
 	LCD_Write_Cmd(ILI9341_SLEEP_OUT); //Exit Sleep
 	lcd_delay_ms(120);
 	LCD_Write_Cmd(ILI9341_DISPLAY_ON); //display on
@@ -329,16 +333,26 @@ void LCD_set_orientation(lcd_context_t *context)
 	if(context->ori.orientation == PORTRAIT)
 	{
 		context->ori.mac_register.whole = 0;
+#if LCD_PANEL_ILI9342
+		context->ori.mac_register.bits.mac_mv = 1;
+		context->ori.mac_register.bits.mac_my = 1;
+		context->ori.mac_register.bits.mac_bgr = 1;
+#else
 		context->ori.mac_register.bits.mac_mx = 1;
 		context->ori.mac_register.bits.mac_my = 1;
 		context->ori.mac_register.bits.mac_bgr = 0;
+#endif
 	}
 	else if(context->ori.orientation == LANDSCAPE)
 	{
 		context->ori.mac_register.whole = 0;
+#if LCD_PANEL_ILI9342
+		context->ori.mac_register.bits.mac_bgr = 1;
+#else
 		context->ori.mac_register.bits.mac_mv = 1;
 		context->ori.mac_register.bits.mac_my = 1;
 		context->ori.mac_register.bits.mac_bgr = 0;
+#endif
 	}
 	LCD_Write_Data((uint8_t *)&(context->ori.mac_register.whole), 1);
 

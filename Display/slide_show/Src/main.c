@@ -248,79 +248,64 @@ void LCD_display_portrait_bottom_up_dma(const uint8_t *image, const uint16_t img
 }
 
 /* ------------------------------------------------------------------------
- * Horizontal slides (column by column).
- * Two column buffers (ping-pong): the CPU fills one while the DMA is still
- * sending the other, so a buffer is never overwritten during its transfer.
+ * Horizontal wipes: the new image is uncovered strip by strip.
+ * Every pixel is written exactly once, so nothing already on the screen is
+ * redrawn and the transition does not flicker.
  * ---------------------------------------------------------------------- */
-#define H_SLIDE_STEP   8                                   /* columns added per step */
+#define H_STRIP_W     4U                                   /* columns per strip (must divide 240) */
+#define H_STRIP_MS    10U                                  /* time per strip: 60 strips = 0.6 s   */
 
-static uint16_t h_col_buf[2][PORTRAIT_ACTIVE_HEIGHT];
-static uint8_t  h_buf_sel = 0;
+static uint16_t h_strip_buf[H_STRIP_W * PORTRAIT_ACTIVE_HEIGHT];
 
-/* copy image column 'src_col' and draw it at screen column 'dst_x' */
-static void lcd_send_image_column(const uint16_t *img16, uint16_t img_w, uint16_t img_h,
-                                  uint16_t src_col, uint16_t dst_x)
+/* Copy one strip of the image (x .. x + H_STRIP_W - 1) and start its transfer.
+ * Only called when the previous DMA transfer is finished, so the buffer is free. */
+static void lcd_send_image_strip(const uint16_t *img16, uint16_t img_w, uint16_t img_h, uint16_t x)
 {
-	uint16_t *buf = h_col_buf[h_buf_sel];
+	uint16_t *dst = h_strip_buf;
 
-	for(uint32_t row = 0; row < img_h; row++)              /* fill the FREE buffer      */
-		buf[row] = img16[(row * img_w) + src_col];
+	for(uint32_t row = 0; row < img_h; row++)
+		for(uint32_t col = 0; col < H_STRIP_W; col++)
+			*dst++ = img16[(row * img_w) + x + col];
 
-	g_lcd_context.area.x1.whole = dst_x;                   /* 1-pixel-wide window       */
-	g_lcd_context.area.x2.whole = dst_x;
+	g_lcd_context.area.x1.whole = x;
+	g_lcd_context.area.x2.whole = x + H_STRIP_W - 1;
 	g_lcd_context.area.y1.whole = 0;
 	g_lcd_context.area.y2.whole = img_h - 1;
 
-	LCD_dma_wait();                                        /* previous column finished  */
-	LCD_display_image((const uint8_t *)buf, img_h, (const lcd_context_t *)&g_lcd_context);
-
-	h_buf_sel ^= 1U;                                       /* next time use the other   */
+	LCD_display_image((const uint8_t *)h_strip_buf, H_STRIP_W * img_h, (const lcd_context_t *)&g_lcd_context);
 }
 
-/* image enters from the LEFT edge and moves right */
+static void lcd_wipe_horizontal(const uint8_t *image, uint16_t img_w, uint16_t img_h, bool from_right, bool *slide_done)
+{
+	static uint16_t x = 0;                                 /* columns already uncovered */
+	static uint32_t last = 0;
+	uint32_t now = millis();
+
+	if(x >= img_w)
+	{
+		x = 0;
+		*slide_done = true;
+		return;
+	}
+
+	if((now - last) < H_STRIP_MS)
+		return;
+	last = now;
+
+	lcd_send_image_strip((const uint16_t *)image, img_w, img_h, from_right ? (img_w - H_STRIP_W - x) : x);
+	x += H_STRIP_W;
+}
+
+/* new image is uncovered from the LEFT edge to the right */
 void LCD_display_portrait_left_to_right_dma(const uint8_t *image, const uint16_t img_w, const uint16_t img_h, bool *slide_done)
 {
-	static uint16_t columns = H_SLIDE_STEP;                /* visible columns           */
-	const uint16_t *img16 = (const uint16_t *)image;
-	g_lcd_context.ori.orientation = PORTRAIT;
-
-	if(columns == 0)                                       /* previous call drew all    */
-	{
-		columns = H_SLIDE_STEP;
-		*slide_done = true;
-		return;
-	}
-
-	/* screen x = 0..columns-1 shows image columns (img_w - columns) .. img_w-1 */
-	for(uint16_t x = 0; x < columns; x++)
-		lcd_send_image_column(img16, img_w, img_h, (img_w - columns) + x, x);
-
-	if(columns == img_w)                      columns = 0;      /* last step done       */
-	else if(columns + H_SLIDE_STEP >= img_w)  columns = img_w;  /* last step: full width */
-	else                                      columns += H_SLIDE_STEP;
+	lcd_wipe_horizontal(image, img_w, img_h, false, slide_done);
 }
 
-/* image enters from the RIGHT edge and moves left */
+/* new image is uncovered from the RIGHT edge to the left */
 void LCD_display_portrait_right_to_left_dma(const uint8_t *image, const uint16_t img_w, const uint16_t img_h, bool *slide_done)
 {
-	static uint16_t columns = H_SLIDE_STEP;
-	const uint16_t *img16 = (const uint16_t *)image;
-	g_lcd_context.ori.orientation = PORTRAIT;
-
-	if(columns == 0)
-	{
-		columns = H_SLIDE_STEP;
-		*slide_done = true;
-		return;
-	}
-
-	/* screen x = (W - columns) .. W-1 shows image columns 0 .. columns-1 */
-	for(uint16_t c = 0; c < columns; c++)
-		lcd_send_image_column(img16, img_w, img_h, c, (PORTRAIT_ACTIVE_WIDTH - columns) + c);
-
-	if(columns == img_w)                      columns = 0;
-	else if(columns + H_SLIDE_STEP >= img_w)  columns = img_w;
-	else                                      columns += H_SLIDE_STEP;
+	lcd_wipe_horizontal(image, img_w, img_h, true, slide_done);
 }
 
 void LCD_display_portrait_image_in_landscape_mode(const uint8_t *image, const uint16_t img_w, const uint16_t img_h )

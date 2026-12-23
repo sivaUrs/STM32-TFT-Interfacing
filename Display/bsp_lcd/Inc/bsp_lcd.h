@@ -23,6 +23,14 @@
 
 #define SPI SPI2
 
+/* Panel variant (the red 2.8" modules look the same but behave differently):
+ *   0 = ILI9341, native 240x320
+ *   1 = ILI9342-type, native 320x240, inverted colors and BGR order
+ * Wrong setting: picture rotated by 90 degrees, 1/4 of the screen unused, wrong colors. */
+#ifndef LCD_PANEL_ILI9342
+#define LCD_PANEL_ILI9342   1
+#endif
+
 #define LCD_SCL_PIN  GPIO_PIN_13
 #define LCD_SCL_PORT GPIOB
 
