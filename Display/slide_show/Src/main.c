@@ -30,140 +30,102 @@
 #include "reg_util.h"
 #include "bsp_lcd.h"
 #include "rng.h"
+#include "systick.h"
 
 
 extern lcd_context_t g_lcd_context;
-extern const uint8_t image_a[240*320*2];
-extern const uint8_t image_b[240*320*2];
+extern const uint8_t image_sunset[240*320*2];
+extern const uint8_t image_night[240*320*2];
+
+#define SLIDE_HOLD_MS     1500U   /* how long a finished slide stays on screen */
+#define LED_BLINK_MS      500U    /* heartbeat of the four board LEDs          */
+#define LED_PINS          ((1U << 12) | (1U << 13) | (1U << 14) | (1U << 15))
 
 
 void SystemClockSetup();
 void LCD_display_portrait_image_whole_screen(const uint8_t *image, size_t size_in_bytes);
 void LCD_display_portrait_image_in_landscape_mode(const uint8_t *image, const uint16_t img_w, const uint16_t img_h );
-//void LCD_display_portrait_bottom_up(const uint8_t *image, const uint16_t img_w, const uint16_t img_h);
-//void LCD_display_portrait_top_bottom(const uint8_t *image, const uint16_t img_w, const uint16_t img_h);
-void LCD_display_portrait_top_bottom_dma(const uint8_t *image, const uint16_t img_w, const uint16_t img_h, bool *slide_show_done);
-void LCD_display_portrait_bottom_up_dma(const uint8_t *image, const uint16_t img_w, const uint16_t img_h, bool *slide_show_done);
+void LCD_display_portrait_top_bottom_dma(const uint8_t *image, const uint16_t img_w, const uint16_t img_h, bool *slide_done);
+void LCD_display_portrait_bottom_up_dma(const uint8_t *image, const uint16_t img_w, const uint16_t img_h, bool *slide_done);
 void LCD_display_portrait_right_to_left_dma(const uint8_t *image, const uint16_t img_w, const uint16_t img_h, bool *slide_done);
 void LCD_display_portrait_left_to_right_dma(const uint8_t *image, const uint16_t img_w, const uint16_t img_h, bool *slide_done);
 
 
-void delay()
-{
-	unsigned int i;
-	for(i = 0; i < 2000000; i++);
-	for(i = 0; i < 2000000; i++);
-	for(i = 0; i < 2000000; i++);
-}
-
-
 int main(void)
 {
-	unsigned int i;
-//	bool slid_from_top = false;
-
-	const uint8_t *images[2] = {image_b, image_a};
-	bool done = false;
+	const uint8_t *images[2] = {image_sunset, image_night};
+	bool done = false;          /* current transition finished               */
+	bool holding = false;       /* finished slide is being shown             */
 	uint8_t index = 0;
-
+	uint32_t rotate = 1;
+	uint32_t hold_start = 0;
+	uint32_t led_last = 0;
 
 	SystemClockSetup();
+	systick_init();
 
 	LCD_Init();
-
-	g_lcd_context.ori.orientation = PORTRAIT;
-
-	for(i = 0; i < 2000000; i++);
 
 	GPIOD->MODER |= GPIO_MODER_MODER12_0; // Green LED, set pin 12 as output
 	GPIOD->MODER |= GPIO_MODER_MODER13_0; // Orange LED, set pin 13 as output
 	GPIOD->MODER |= GPIO_MODER_MODER14_0; // Red LED, set pin 14 as output
 	GPIOD->MODER |= GPIO_MODER_MODER15_0; // Blue LED, set pin 15 as output
 
-//	LCD_set_orientation(&g_lcd_context);
-//	LCD_set_background(&g_lcd_context, WHITE);
-//	LCD_display_portrait_image_whole_screen(image_a, sizeof(image_a));
-//	delay();
-
-//	g_lcd_context.ori.orientation = LANDSCAPE;
-//	LCD_set_orientation(&g_lcd_context);
-//	LCD_set_background(&g_lcd_context, WHITE);
-//	LCD_display_portrait_image_in_landscape_mode(image_a, 240, 320);
-//	delay();
-
-	LCD_set_background(&g_lcd_context, WHITE);
 	g_lcd_context.ori.orientation = PORTRAIT;
 	LCD_set_orientation(&g_lcd_context);
+	LCD_set_background(&g_lcd_context, WHITE);
 
-	uint32_t rotate = 1;
 	rng_init();                 /* hardware TRNG (needs PLLQ = 48 MHz) */
 	srand(rng_get());           /* time(NULL) has no clock here: seed from the TRNG */
 
-    /* Loop forever */
+	/* Super-loop: nothing here waits for time to pass */
 	for(;;)
 	{
+		uint32_t now = millis();
 
-		// Turn on LEDs
-		GPIOD->BSRR |= 1<<12; // Set the BSRR bit 12 to 1 to turn respective LED on
-		GPIOD->BSRR |= 1<<13; // Set the BSRR bit 13 to 1 to turn respective LED on
-		GPIOD->BSRR |= 1<<14; // Set the BSRR bit 14 to 1 to turn respective LED on
-		GPIOD->BSRR |= 1<<15; // Set the BSRR bit 15 to 1 to turn respective LED on
-
-//		if(!slide_from_top)
-//			LCD_display_portrait_top_bottom(image_a, 240, 320);
-//		else
-//			LCD_display_portrait_bottom_up(image_a, 240, 320);
-//		delay();
-
-
-
-		if(LCD_dma_transfer_status_check())
+		/* heartbeat: keeps blinking while the DMA sends pixels and while a slide is held */
+		if((now - led_last) >= LED_BLINK_MS)
 		{
-			if(!done)
-			{
+			led_last = now;
+			GPIOD->ODR ^= LED_PINS;
+		}
 
-					switch(rotate)
-					{
-						case 1:
-							LCD_display_portrait_top_bottom_dma(images[index], 240, 320, &done);
-							break;
-						case 2:
-							LCD_display_portrait_bottom_up_dma(images[index], 240, 320, &done);
-							break;
-						case 3:
-							LCD_display_portrait_right_to_left_dma(images[index], 240, 320, &done);
-							break;
-						case 4:
-							LCD_display_portrait_left_to_right_dma(images[index], 240, 320, &done);
-							break;
-						default:
-							break;
-					}
-			}
-			else
+		if(holding)
+		{
+			if((now - hold_start) >= SLIDE_HOLD_MS)
 			{
-				done = false;
-				index++;
-				if(index >= 2)
-					index = 0;
-
-				delay();
+				holding = false;
+				index ^= 1U;
 				rotate = ((rand() % 4) + 1);
 			}
 		}
+		else if(LCD_dma_transfer_status_check())
+		{
+			switch(rotate)
+			{
+				case 1:
+					LCD_display_portrait_top_bottom_dma(images[index], 240, 320, &done);
+					break;
+				case 2:
+					LCD_display_portrait_bottom_up_dma(images[index], 240, 320, &done);
+					break;
+				case 3:
+					LCD_display_portrait_right_to_left_dma(images[index], 240, 320, &done);
+					break;
+				case 4:
+					LCD_display_portrait_left_to_right_dma(images[index], 240, 320, &done);
+					break;
+				default:
+					break;
+			}
 
-
-		// Turn off LEDs
-		GPIOD->BSRR |= 1<<(12+16); // Set the BSRR bit 12 + 16 to 1 to turn respective LED off
-		GPIOD->BSRR |= 1<<(13+16); // Set the BSRR bit 13 + 16 to 1 to turn respective LED off
-		GPIOD->BSRR |= 1<<(14+16); // Set the BSRR bit 14 + 16 to 1 to turn respective LED off
-		GPIOD->BSRR |= 1<<(15+16); // Set the BSRR bit 15 + 16 to 1 to turn respective LED off
-
-//		if(!slide_from_top)
-//			LCD_display_portrait_top_bottom(image_b, 240, 320);
-//		else
-//			LCD_display_portrait_bottom_up(image_b, 240, 320);
-//		delay();
+			if(done)
+			{
+				done = false;
+				holding = true;
+				hold_start = now;
+			}
+		}
 	}
 }
 
@@ -175,7 +137,7 @@ void SystemClockSetup(void)
 	GPIO_TypeDef *pGPIOA = GPIOA;
 
 	/*setting access control register to set 5 wait cycles.*/
-	REG_SET_VAL(pFLASH->ACR,FLASH_ACR_LATENCY_5WS, FLASH_ACR_LATENCY_Msk, FLASH_ACR_LATENCY_Pos);
+	REG_SET_FIELD(pFLASH->ACR,FLASH_ACR_LATENCY_5WS, FLASH_ACR_LATENCY_Msk, FLASH_ACR_LATENCY_Pos);
 
 	/*Enabling the clock to access power control register*/
 	REG_SET_BIT(pRCC->APB1ENR, RCC_APB1ENR_PWREN_Pos);
@@ -188,36 +150,36 @@ void SystemClockSetup(void)
 	while (REG_READ_BIT(pRCC->CR, RCC_CR_PLLRDY_Pos));
 
 	/*configure PLL registers to get 168MHZ max*/
-	REG_SET_VAL(pRCC->PLLCFGR, 16U, RCC_PLLCFGR_PLLM_Msk, RCC_PLLCFGR_PLLM_Pos);  /*PLL_M*/
-	REG_SET_VAL(pRCC->PLLCFGR, 336U, RCC_PLLCFGR_PLLN_Msk, RCC_PLLCFGR_PLLN_Pos);  /*PLL_N*/
-	REG_SET_VAL(pRCC->PLLCFGR, 0U, RCC_PLLCFGR_PLLP_Msk, RCC_PLLCFGR_PLLP_Pos);  /*PLL_P*/
+	REG_SET_FIELD(pRCC->PLLCFGR, 16U, RCC_PLLCFGR_PLLM_Msk, RCC_PLLCFGR_PLLM_Pos);  /*PLL_M*/
+	REG_SET_FIELD(pRCC->PLLCFGR, 336U, RCC_PLLCFGR_PLLN_Msk, RCC_PLLCFGR_PLLN_Pos);  /*PLL_N*/
+	REG_SET_FIELD(pRCC->PLLCFGR, 0U, RCC_PLLCFGR_PLLP_Msk, RCC_PLLCFGR_PLLP_Pos);  /*PLL_P*/
 	REG_SET_VAL(pRCC->PLLCFGR, 7U, 0xFU, RCC_PLLCFGR_PLLQ_Pos);  /*PLL_Q = 7 -> 336/7 = 48 MHz for RNG (and USB/SDIO)*/
 
     /* configure AHB and APBx prescalers*/
-	REG_SET_VAL(pRCC->CFGR, RCC_CFGR_HPRE_DIV1,  RCC_CFGR_HPRE_Msk,  RCC_CFGR_HPRE_Pos); /* HCLK 168MHZ no division*/
-  	REG_SET_VAL(pRCC->CFGR, RCC_CFGR_PPRE1_DIV2, RCC_CFGR_PPRE2_Msk, RCC_CFGR_PPRE2_Pos);/* PCLK2 84MHZ HCLK/2*/
-	REG_SET_VAL(pRCC->CFGR, RCC_CFGR_PPRE2_DIV4, RCC_CFGR_PPRE1_Msk, RCC_CFGR_PPRE1_Pos);/* PCLK1 42MHZ HCLK/4 */
+	REG_SET_FIELD(pRCC->CFGR, 0x0U,  RCC_CFGR_HPRE_Msk,  RCC_CFGR_HPRE_Pos); /* HCLK 168MHZ no division*/
+  	REG_SET_FIELD(pRCC->CFGR, 0x4U, RCC_CFGR_PPRE2_Msk, RCC_CFGR_PPRE2_Pos);/* PCLK2 84MHZ HCLK/2*/
+	REG_SET_FIELD(pRCC->CFGR, 0x5U, RCC_CFGR_PPRE1_Msk, RCC_CFGR_PPRE1_Pos);/* PCLK1 42MHZ HCLK/4 */
 
 	/*Turn on PLL and wait for the PLL to be ready*/
 	REG_SET_BIT(pRCC->CR, RCC_CR_PLLON_Pos);
 	while(!REG_READ_BIT(pRCC->CR,RCC_CR_PLLRDY_Pos));
 
 	/*Set system clock source as PLL and wait for the configuration*/
-	REG_SET_VAL(pRCC->CFGR, 0x2U, RCC_CFGR_SW_Msk, RCC_CFGR_SW_Pos);
+	REG_SET_FIELD(pRCC->CFGR, 0x2U, RCC_CFGR_SW_Msk, RCC_CFGR_SW_Pos);
 	while((REG_READ_VAL(pRCC->CFGR, 0x03U, RCC_CFGR_SWS_Pos) != 0x02U));
 
 	/***********This part is clock pll clock verification purposes**************/
 
 	/* setting clock out on MCO1(PA8) pin to make sure 168MHZ clock is getting
 	 * generated in PLL and system clock is 168MHZ*/
-	REG_SET_VAL(pRCC->CFGR, 0x03U,  RCC_CFGR_MCO1_Msk,  RCC_CFGR_MCO1_Pos); /*MCO1 choose PLL as clock source*/
-	REG_SET_VAL(pRCC->CFGR, 0x00U,  RCC_CFGR_MCO1PRE_Msk,  RCC_CFGR_MCO1PRE_Pos); /* Pre Scaler for MCO1. */
+	REG_SET_FIELD(pRCC->CFGR, 0x03U,  RCC_CFGR_MCO1_Msk,  RCC_CFGR_MCO1_Pos); /*MCO1 choose PLL as clock source*/
+	REG_SET_FIELD(pRCC->CFGR, 0x00U,  RCC_CFGR_MCO1PRE_Msk,  RCC_CFGR_MCO1PRE_Pos); /* Pre Scaler for MCO1. */
 
 	REG_SET_BIT(pRCC->AHB1ENR, RCC_AHB1ENR_GPIOAEN_Pos);/*Enabling the clock to port A*/
-	REG_SET_VAL(pGPIOA->MODER, 0x02U, GPIO_MODER_MODER8_Msk, GPIO_MODER_MODER8_Pos);/*GPIO pin 8 mode as Alternate Function*/
-	REG_SET_VAL(pGPIOA->OSPEEDR, 0x03U, GPIO_OSPEEDR_OSPEED8_Msk, GPIO_OSPEEDR_OSPEED8_Pos);/*Set speed as high speed*/
-	REG_SET_VAL(pGPIOA->PUPDR, 0x00U, GPIO_PUPDR_PUPD8_Msk, GPIO_PUPDR_PUPD8_Pos); /* Setting no pull up and no pull down*/
-	REG_SET_VAL(pGPIOA->AFR[1], 0x00U, GPIO_AFRH_AFSEL8_Msk, GPIO_AFRH_AFSEL8_Pos);/*select AF0 as alternate function*/
+	REG_SET_FIELD(pGPIOA->MODER, 0x02U, GPIO_MODER_MODER8_Msk, GPIO_MODER_MODER8_Pos);/*GPIO pin 8 mode as Alternate Function*/
+	REG_SET_FIELD(pGPIOA->OSPEEDR, 0x03U, GPIO_OSPEEDR_OSPEED8_Msk, GPIO_OSPEEDR_OSPEED8_Pos);/*Set speed as high speed*/
+	REG_SET_FIELD(pGPIOA->PUPDR, 0x00U, GPIO_PUPDR_PUPD8_Msk, GPIO_PUPDR_PUPD8_Pos); /* Setting no pull up and no pull down*/
+	REG_SET_FIELD(pGPIOA->AFR[1], 0x00U, GPIO_AFRH_AFSEL8_Msk, GPIO_AFRH_AFSEL8_Pos);/*select AF0 as alternate function*/
 
 	/***********This part is clock pll clock verification purposes**************/
 
@@ -225,11 +187,13 @@ void SystemClockSetup(void)
 	REG_SET_BIT(pRCC->AHB1ENR, RCC_AHB1ENR_GPIODEN_Pos);
 }
 
+#define V_SLIDE_STEP   8U                                  /* rows added per step (must divide 320) */
+
 void LCD_display_portrait_top_bottom_dma(const uint8_t *image, const uint16_t img_w, const uint16_t img_h, bool *slide_done)
 {
 
 	uint32_t iterations = img_h;
-	static uint32_t i = 1;
+	static uint32_t i = V_SLIDE_STEP;                      /* visible rows */
 	uint32_t partial_size_in_pixels;
 	uint32_t img_size_in_bytes =  (img_w * img_h * 2); //2bytes per pixel
 
@@ -238,7 +202,7 @@ void LCD_display_portrait_top_bottom_dma(const uint8_t *image, const uint16_t im
 		g_lcd_context.area.x1.whole = 0;
 		g_lcd_context.area.y1.whole = 0;
 		g_lcd_context.area.x2.whole = PORTRAIT_ACTIVE_WIDTH - 1;
-		g_lcd_context.area.y2.whole = i;
+		g_lcd_context.area.y2.whole = i - 1;
 
 		partial_size_in_pixels = (i * PORTRAIT_ACTIVE_WIDTH);
 		uint32_t img_offset = (img_size_in_bytes - (partial_size_in_pixels * 2));
@@ -246,12 +210,12 @@ void LCD_display_portrait_top_bottom_dma(const uint8_t *image, const uint16_t im
 		uint8_t *buff_offset = (uint8_t *)(image + img_offset);
 		LCD_display_image(buff_offset, partial_size_in_pixels, (const lcd_context_t *)&g_lcd_context);
 
-		i+=2;
+		i += V_SLIDE_STEP;
 
 	}
 	else
 	{
-		i = 1;
+		i = V_SLIDE_STEP;
 		*slide_done = true;
 	}
 }
@@ -260,24 +224,24 @@ void LCD_display_portrait_bottom_up_dma(const uint8_t *image, const uint16_t img
 {
 	uint32_t iterations = PORTRAIT_ACTIVE_HEIGHT;
 	uint32_t image_size_in_pixels = 0;
-	static uint16_t i = 1;
+	static uint16_t i = V_SLIDE_STEP;                      /* visible rows */
 	g_lcd_context.ori.orientation = PORTRAIT;
 
 	if(i <= iterations)
 	{
 		g_lcd_context.area.x1.whole = 0;
-		g_lcd_context.area.y1.whole = ((PORTRAIT_ACTIVE_HEIGHT - i)-1);
+		g_lcd_context.area.y1.whole = PORTRAIT_ACTIVE_HEIGHT - i;
 		g_lcd_context.area.x2.whole = PORTRAIT_ACTIVE_WIDTH - 1;
 		g_lcd_context.area.y2.whole = PORTRAIT_ACTIVE_HEIGHT - 1;
 		image_size_in_pixels = i * img_w;
 
 		LCD_display_image(image, image_size_in_pixels, (const lcd_context_t *)&g_lcd_context);
 
-		i+=2;
+		i += V_SLIDE_STEP;
 	}
 	else
 	{
-		i = 1;
+		i = V_SLIDE_STEP;
 		*slide_done = true;
 	}
 	return;
@@ -288,7 +252,7 @@ void LCD_display_portrait_bottom_up_dma(const uint8_t *image, const uint16_t img
  * Two column buffers (ping-pong): the CPU fills one while the DMA is still
  * sending the other, so a buffer is never overwritten during its transfer.
  * ---------------------------------------------------------------------- */
-#define H_SLIDE_STEP   4                                   /* columns added per step */
+#define H_SLIDE_STEP   8                                   /* columns added per step */
 
 static uint16_t h_col_buf[2][PORTRAIT_ACTIVE_HEIGHT];
 static uint8_t  h_buf_sel = 0;
@@ -358,78 +322,6 @@ void LCD_display_portrait_right_to_left_dma(const uint8_t *image, const uint16_t
 	else if(columns + H_SLIDE_STEP >= img_w)  columns = img_w;
 	else                                      columns += H_SLIDE_STEP;
 }
-
-//void LCD_display_portrait_bottom_up(const uint8_t *image, const uint16_t img_w, const uint16_t img_h)
-//{
-//	uint16_t step = 200;
-//	uint8_t height_step_size = PORTRAIT_ACTIVE_HEIGHT/step;
-//	uint8_t remainder_10s = PORTRAIT_ACTIVE_HEIGHT%step;
-//	uint32_t image_size_in_pixels = 0;
-//	uint16_t i;
-//	g_lcd_context.ori.orientation = PORTRAIT;
-//
-//	for(i = 1; i <= step; i++)
-//	{
-//		g_lcd_context.area.x1.whole = 0;
-//		g_lcd_context.area.y1.whole = (PORTRAIT_ACTIVE_HEIGHT - (height_step_size * i)-1);
-//		g_lcd_context.area.x2.whole = PORTRAIT_ACTIVE_WIDTH - 1;
-//		g_lcd_context.area.y2.whole = PORTRAIT_ACTIVE_HEIGHT - 1;
-//		image_size_in_pixels = height_step_size * i * img_w;
-//
-//		LCD_display_image(image, image_size_in_pixels, (const lcd_context_t *)&g_lcd_context);
-//
-//	}
-//
-//	if(remainder_10s > 0)
-//	{
-//		uint32_t  count = remainder_10s / height_step_size;
-//
-//		uint32_t offset = height_step_size * step;
-//		for(i = 1; i <= count; i++ )
-//		{
-//			g_lcd_context.area.x1.whole = 0;
-//			g_lcd_context.area.y1.whole = (PORTRAIT_ACTIVE_HEIGHT - (offset + (i * height_step_size )))-1;
-//			g_lcd_context.area.x2.whole = PORTRAIT_ACTIVE_WIDTH - 1;
-//			g_lcd_context.area.y2.whole = PORTRAIT_ACTIVE_HEIGHT - 1;
-//			image_size_in_pixels = (offset +  (i * height_step_size)) * img_w;
-//
-//			LCD_display_image(image, image_size_in_pixels, (const lcd_context_t *)&g_lcd_context);
-//		}
-//	}
-//	return;
-//}
-//
-//void LCD_display_portrait_top_bottom(const uint8_t *image, const uint16_t img_w, const uint16_t img_h)
-//{
-//	uint8_t line_step_size = 1;
-//	uint32_t iterations = img_h / line_step_size;
-//	uint32_t remainder = img_h % line_step_size;
-//	uint32_t image_size_in_pixels = 0;
-//	uint32_t i = 0, temp = 0;
-//
-//	for(i = 1; i <= (iterations + remainder); i++)
-//	{
-//		uint32_t height = (line_step_size *i);
-//
-//		if(i >= iterations)
-//		{
-//			temp = (i == iterations) ? (i) : (temp);
-//			height = ((i-temp) + (temp * line_step_size));
-//		}
-//		g_lcd_context.area.x1.whole = 0;
-//		g_lcd_context.area.y1.whole = 0;
-//		g_lcd_context.area.x2.whole = PORTRAIT_ACTIVE_WIDTH - 1;
-//		g_lcd_context.area.y2.whole = height - 1;
-//
-//		image_size_in_pixels = ( height * PORTRAIT_ACTIVE_WIDTH);
-//		uint32_t img_offset = ((img_w * img_h * 2) - (height * PORTRAIT_ACTIVE_WIDTH * 2));
-//
-//		uint8_t *buff_offset = (uint8_t *)(image + img_offset);
-//		LCD_display_image(buff_offset, image_size_in_pixels, (const lcd_context_t *)&g_lcd_context);
-//	}
-//}
-
-
 
 void LCD_display_portrait_image_in_landscape_mode(const uint8_t *image, const uint16_t img_w, const uint16_t img_h )
 {

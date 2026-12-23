@@ -1,32 +1,25 @@
-# STM32F407 Bare-Metal TFT Display Driver (ILI9341) — v2.0 with DMA
+# STM32F407 Bare-Metal TFT Display Driver (ILI9341) — v2.1 with DMA
 
-A register-level display driver and graphics projects for the **STM32F407VG** microcontroller driving an **ILI9341 TFT LCD** — written from the reference manual and datasheet, **without STM32 HAL or any vendor library**. The driver is packaged as a reusable BSP static library (`libbsp_lcd.a`) consumed by multiple demo applications.
+A register-level display driver and graphics projects for the **STM32F407VG** microcontroller driving an **ILI9341 TFT LCD** — written from the reference manual and datasheet **without STM32 HAL**, using ST's CMSIS device header for register definitions. The driver is packaged as a reusable BSP static library (`libbsp_lcd.a`) consumed by multiple demo applications.
 
 **New in v2.0:** pixel data is streamed to the panel by **DMA (DMA1 Stream 4 → SPI2 TX)** with a transfer-complete interrupt. The CPU only sets up each transfer and is free while the pixels are sent, so the slideshow runs as a **non-blocking super-loop** with animated slide transitions.
 
 ## 🎬 Demo
 
-*v1.0 — slideshow application cycling images on the ILI9341 panel (polled SPI):*
-
-<img src="output_video/slide_show.gif" width="240" alt="Slideshow demo on ILI9341"/>
-
-*v2.0 — DMA slide transitions (top→bottom, bottom→top, right→left, left→right), chosen at random by the hardware TRNG:*
-
-<img src="output_video/slide_show_dma.gif" width="240" alt="DMA slideshow with slide transitions on ILI9341"/>
-
 *VIBGYOR color-bar test pattern:*
 
-<img src="output_video/vibgyor_bar.gif" width="240" alt="VIBGYOR color bars on ILI9341"/>
+<img src="Display/output_video/vibgyor_bar.gif" width="240" alt="VIBGYOR color bars on ILI9341"/>
 
 ## Highlights
 
-- **No HAL, no CMSIS device pack** — peripheral access is done through a hand-written device header (`common/stm32f407xx.h`) and register-manipulation utilities (`common/reg_util.h`), built directly from the STM32F407 reference manual (RM0090).
+- **No STM32 HAL** — peripherals are programmed directly through their registers, following the STM32F407 reference manual (RM0090). Register definitions come from ST's CMSIS device header (`common/stm32f407xx.h`); the bit and field helpers (`common/reg_util.h`) are hand-written.
 - **DMA pixel streaming (v2.0)** — SPI2 TX is fed by DMA1 Stream 4 in 16-bit mode, straight from images in flash or from RAM buffers. Full frames (76,800 pixels) are larger than one DMA transfer allows (65,535 items), so the stream runs in **double-buffer mode** and sends each frame as two halves.
-- **Interrupt-driven completion** — the DMA transfer-complete interrupt marks the end of a frame; the application polls a flag instead of busy-waiting on the SPI, and a minimal hand-written NVIC layer (`common/nvic.h`) enables the interrupt without CMSIS.
+- **Interrupt-driven completion** — the DMA transfer-complete interrupt marks the end of a frame; the application polls a flag instead of busy-waiting on the SPI, and a minimal hand-written NVIC layer (`common/nvic.h`) enables the interrupt without the CMSIS core headers. Transfer errors are cleared and reported instead of hanging the application.
 - **Reusable BSP architecture** — the ILI9341 driver (`bsp_lcd`) builds as a static library with a clean public API (`bsp_lcd.h`), keeping applications decoupled from panel and pin details. Command/register definitions live in `ili9341_reg.h`; DMA handling lives in `dma_lcd.c`.
+- **Non-blocking super-loop** — a 1 ms SysTick time base (`systick.c`) controls how long each slide is shown and blinks the board LEDs, without delay loops.
 - **Animated slide transitions** — four transitions (top→bottom, bottom→top, right→left, left→right), chosen at random using the STM32F407's **hardware true random number generator (TRNG)**.
 - **Custom link-time configuration** — separate linker scripts for FLASH (`STM32F407VGTX_FLASH.ld`) and RAM execution (`STM32F407VGTX_RAM.ld`), plus the Cortex-M4 startup file with the vector table and reset handler.
-- **Image rendering from C arrays** — the slideshow app renders full-frame **240×320** RGB565 images stored as `const` pixel arrays in flash (`image_a.c`, `image_b.c`), converted from PNG sources.
+- **Image rendering from C arrays** — the slideshow app renders full-frame **240×320** RGB565 images stored as `const` pixel arrays in flash (`image_sunset.c`, `image_night.c`), converted from PNG with `tools/png_to_rgb565.py`.
 
 ## Hardware
 
@@ -54,9 +47,10 @@ Pin assignments are defined in `bsp_lcd/Inc/bsp_lcd.h` (`LCD_*_PIN` / `LCD_*_POR
 ## Repository structure
 
 ```
+tools/png_to_rgb565.py       # PNG -> C array converter for slideshow images
 Display/
 ├── common/                  # Shared bare-metal headers
-│   ├── stm32f407xx.h        #   Hand-written device/register definitions
+│   ├── stm32f407xx.h        #   ST CMSIS device header (register definitions)
 │   ├── reg_util.h           #   Register set/clear/read-modify-write helpers
 │   └── nvic.h               #   Minimal NVIC enable/priority helpers (no CMSIS)
 ├── bsp_lcd/                 # ILI9341 driver — builds as static library
@@ -70,8 +64,9 @@ Display/
     ├── Inc/rng.h
     ├── Src/main.c           #   Super-loop, transition state machine
     ├── Src/rng.c            #   Hardware TRNG driver (random transition choice)
-    ├── Src/image_a.c        #   Image data as C array (240×320 RGB565)
-    ├── Src/image_b.c     #   Image data as C array (240×320 RGB565)
+    ├── Src/systick.c        #   1 ms time base
+    ├── Src/image_sunset.c   #   Image data as C array (240×320 RGB565)
+    ├── Src/image_night.c    #   Image data as C array (240×320 RGB565)
     ├── Startup/startup_stm32f407vgtx.s
     ├── STM32F407VGTX_FLASH.ld
     └── STM32F407VGTX_RAM.ld
@@ -83,7 +78,7 @@ Display/
 2. **Panel initialization** — `bsp_lcd` sends the ILI9341 power-on sequence (sleep-out, pixel format, memory access control, display-on) as command/parameter transactions over polled 8-bit SPI.
 3. **Drawing** — the driver exposes window-addressing primitives (column/page address set + memory write). For each image or strip, the CPU sets the window and sends the memory-write command; the pixel data that follows is handed to DMA.
 4. **DMA transfer** — SPI2 switches to 16-bit frames, CSX goes low, and DMA1 Stream 4 streams RGB565 pixels from memory to `SPI2->DR`. The transfer-complete interrupt sets a `dma_done` flag; the driver then waits for the SPI to finish shifting out (BSY = 0), raises CSX and returns SPI2 to 8-bit mode for the next command.
-5. **Slideshow** — images are converted offline from PNG to RGB565 C arrays. `main.c` runs a super-loop: whenever the previous transfer has finished, it starts the next step of the current transition, so the CPU is never blocked waiting for the SPI.
+5. **Slideshow** — images are converted offline from PNG to RGB565 C arrays. `main.c` runs a super-loop: whenever the previous transfer has finished, it starts the next step of the current transition, so the CPU is free while the pixels are sent. SysTick times how long a finished slide stays on screen.
 
 ### DMA configuration
 
@@ -94,7 +89,7 @@ Display/
 | Data size | 16-bit memory, 16-bit peripheral (one RGB565 pixel per item) |
 | Addressing | Memory increment, fixed peripheral address |
 | Mode | Double-buffer: each transfer is split into two halves (M0AR / M1AR) |
-| Interrupts | Transfer complete (TCIE) via NVIC, priority 5 |
+| Interrupts | Transfer complete (TCIE) and transfer error (TEIE) via NVIC, priority 5 |
 | SPI | `TXDMAEN` set per transfer, cleared when the transfer is complete |
 
 ### Driver API (DMA path)
@@ -110,6 +105,9 @@ bool LCD_dma_transfer_status_check(void);
 
 /* Blocking: wait until the last DMA transfer has finished. */
 void LCD_dma_wait(void);
+
+/* True if a transfer was aborted by a DMA error since the last call. */
+bool LCD_dma_error_check_and_clear(void);
 ```
 
 Typical non-blocking use in the super-loop:
@@ -131,19 +129,17 @@ for(;;)
 |---|---|
 | Top → bottom | The window grows from the top of the screen; each step streams the bottom rows of the image straight from flash. |
 | Bottom → top | The window grows upwards from the bottom of the screen, streaming the top rows of the image. |
-| Right → left / left → right | The image is sent column by column into 1-pixel-wide windows. Two column buffers in RAM are used alternately (ping-pong), so the CPU fills one while the DMA sends the other. |
+| Right → left / left → right | The image is sent column by column into 1-pixel-wide windows. Two column buffers in RAM are used alternately (ping-pong), so the CPU fills one while the DMA sends the other. Between columns the CPU waits briefly for the DMA. |
 
 ### Throughput
 
 At 21 MHz SPI, one full 240×320 RGB565 frame is 76,800 × 16 bits ≈ **58.5 ms** on the wire, a theoretical upper limit of about **17 frames per second**. In the polled v1 driver, the CPU was busy for that entire time; with DMA it is free during the transfer.
 
-<!-- Add measured numbers here (e.g. frame time toggling a GPIO around a transfer, CPU load) — measured numbers impress. -->
-
 ## Building & flashing
 
 Projects are STM32CubeIDE projects (arm-none-eabi-gcc):
 
-1. `git clone https://github.com/<your-username>/STM32-TFT-Interfacing.git`
+1. `git clone https://github.com/sivaUrs/STM32-TFT-Interfacing.git`
 2. In STM32CubeIDE: **File → Import → Existing Projects into Workspace**, select the `Display/` folder.
 3. Build `bsp_lcd` first (produces `libbsp_lcd.a`). The DMA path is enabled by the preprocessor symbol `SPI_LCD_TRANSFER_VIA_DMA=1`, which is defined in the `bsp_lcd` Debug configuration.
 4. Build an application project (`slide_show` or `001_Vibgyor_bars`).
@@ -158,6 +154,14 @@ Projects are STM32CubeIDE projects (arm-none-eabi-gcc):
 
 ## Changelog
 
+### v2.1 — Fixes
+- **Clock:** the APB prescalers were never applied because already-shifted CMSIS masks were shifted a second time. APB1 now runs at 42 MHz, APB2 at 84 MHz and SPI2 at the intended 21 MHz. Added `REG_SET_FIELD` for CMSIS masks.
+- **DMA:** transfer errors are cleared and reported; previously one would have re-triggered the interrupt endlessly.
+- **GPIO:** output speed is now set on the correct pins (CSX, DCX, RESX, SDO).
+- **Panel start-up:** reset delays can no longer be removed by compiler optimization.
+- **Slideshow:** delay loops replaced by a SysTick time base; transitions draw 8 rows or columns per step, and the last row is no longer skipped.
+- New demo images and a PNG converter.
+
 ### v2.0 — DMA
 - Pixel data streamed by DMA1 Stream 4 → SPI2 TX, with transfer-complete interrupt and double-buffer mode for full frames.
 - Non-blocking driver API (`LCD_dma_transfer_status_check()`, `LCD_dma_wait()`) and a super-loop slideshow.
@@ -171,7 +175,8 @@ Projects are STM32CubeIDE projects (arm-none-eabi-gcc):
 ## Roadmap
 
 - [x] DMA-driven pixel streaming with transfer-complete interrupts
-- [ ] DMA transfer-error handling and recovery
+- [x] DMA transfer-error handling
+- [ ] LVGL port (in progress)
 - [ ] Load images from an SD card instead of flash arrays
 - [ ] FreeRTOS port — render task + input task with queue-based frame requests
 - [ ] Simple graphics primitives layer (lines, fonts)
@@ -180,4 +185,4 @@ Projects are STM32CubeIDE projects (arm-none-eabi-gcc):
 ## Author
 
 **Sivaprakash Natesan** — embedded software engineer (firmware, RTOS, embedded Linux)
-<!-- add LinkedIn / GitHub profile links -->
+[LinkedIn](https://www.linkedin.com/in/sivaprakash-natesan-43477323/) · [GitHub](https://github.com/sivaUrs)

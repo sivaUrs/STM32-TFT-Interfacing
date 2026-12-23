@@ -166,5 +166,6 @@ void LCD_display_image(const uint8_t *buffer, uint32_t len_in_pixels, const lcd_
 void LCD_write_graphic_data_dma(const uint8_t *buffer8, uint32_t len);
 bool LCD_dma_transfer_status_check();
 void LCD_dma_wait(void);
+bool LCD_dma_error_check_and_clear(void);
 
 #endif /* __BSP_LCD__H___ */

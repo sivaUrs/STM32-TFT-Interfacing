@@ -1,11 +1,12 @@
 #include "nvic.h"
+#include "reg_util.h"
 #include "dma_lcd.h"
 #include "bsp_lcd.h"
 #include <stdbool.h>
 
 static volatile uint8_t s_half;
 volatile bool dma_done = true;
-volatile bool dma_started = false;
+volatile bool dma_error = false;
 
 void dma_lcd_init()
 {
@@ -19,19 +20,19 @@ void dma_lcd_init()
 	REG_CLR_BIT(DmaLcdStream->CR, DMA_SxCR_HTIE_Pos);
 	REG_SET_BIT(DmaLcdStream->CR, DMA_SxCR_TCIE_Pos);
 	REG_CLR_BIT(DmaLcdStream->CR, DMA_SxCR_PFCTRL_Pos);
-	REG_SET_VAL(DmaLcdStream->CR, 0x1U, DMA_SxCR_DIR_Msk,DMA_SxCR_DIR_Pos);
+	REG_SET_FIELD(DmaLcdStream->CR, 0x1U, DMA_SxCR_DIR_Msk,DMA_SxCR_DIR_Pos);
 	REG_CLR_BIT(DmaLcdStream->CR, DMA_SxCR_CIRC_Pos);
 	REG_CLR_BIT(DmaLcdStream->CR, DMA_SxCR_PINC_Pos);
 	REG_SET_BIT(DmaLcdStream->CR, DMA_SxCR_MINC_Pos);
-	REG_SET_VAL(DmaLcdStream->CR, 0x1U, DMA_SxCR_PSIZE_Msk ,DMA_SxCR_PSIZE_Pos);
-	REG_SET_VAL(DmaLcdStream->CR, 0x1U, DMA_SxCR_MSIZE_Msk ,DMA_SxCR_MSIZE_Pos);
+	REG_SET_FIELD(DmaLcdStream->CR, 0x1U, DMA_SxCR_PSIZE_Msk ,DMA_SxCR_PSIZE_Pos);
+	REG_SET_FIELD(DmaLcdStream->CR, 0x1U, DMA_SxCR_MSIZE_Msk ,DMA_SxCR_MSIZE_Pos);
 	REG_CLR_BIT(DmaLcdStream->CR, DMA_SxCR_PINCOS_Pos);
-	REG_SET_VAL(DmaLcdStream->CR, 0x1U,DMA_SxCR_PL_Msk, DMA_SxCR_PL_Pos);
+	REG_SET_FIELD(DmaLcdStream->CR, 0x1U,DMA_SxCR_PL_Msk, DMA_SxCR_PL_Pos);
 	REG_SET_BIT(DmaLcdStream->CR, DMA_SxCR_DBM_Pos);
 	REG_CLR_BIT(DmaLcdStream->CR, DMA_SxCR_CT_Pos);
-	REG_SET_VAL(DmaLcdStream->CR, 0x0, DMA_SxCR_PBURST_Msk, DMA_SxCR_PBURST_Pos);
-	REG_SET_VAL(DmaLcdStream->CR, 0x0, DMA_SxCR_MBURST_Msk, DMA_SxCR_MBURST_Pos);
-	REG_SET_VAL(DmaLcdStream->CR, 0x0, DMA_SxCR_CHSEL_Msk, DMA_SxCR_CHSEL_Pos);
+	REG_SET_FIELD(DmaLcdStream->CR, 0x0, DMA_SxCR_PBURST_Msk, DMA_SxCR_PBURST_Pos);
+	REG_SET_FIELD(DmaLcdStream->CR, 0x0, DMA_SxCR_MBURST_Msk, DMA_SxCR_MBURST_Pos);
+	REG_SET_FIELD(DmaLcdStream->CR, 0x0, DMA_SxCR_CHSEL_Msk, DMA_SxCR_CHSEL_Pos);
 
 }
 
@@ -56,11 +57,7 @@ void dma_lcd_transfer_configure(const uint8_t *buffer8, uint32_t len)
 	DMA_STREAM->NDTR = (len)/2;
 
 	//clearing all the interrupts before starting the transfer.
-	REG_SET_BIT(DMA->HIFCR, DMA_HIFCR_CTCIF4_Pos);
-	REG_SET_BIT(DMA->HIFCR, DMA_HIFCR_CHTIF4_Pos);
-	REG_SET_BIT(DMA->HIFCR, DMA_HIFCR_CTEIF4_Pos);
-	REG_SET_BIT(DMA->HIFCR, DMA_HIFCR_CDMEIF4_Pos);
-	REG_SET_BIT(DMA->HIFCR, DMA_HIFCR_CFEIF4_Pos);
+	DMA->HIFCR = DMA_HIFCR_CTCIF4 | DMA_HIFCR_CHTIF4 | DMA_HIFCR_CTEIF4 | DMA_HIFCR_CDMEIF4 | DMA_HIFCR_CFEIF4;
 
 	nvic_set_priority(DMA1_Stream4_IRQn, 5);
 	nvic_enable_irq(DMA1_Stream4_IRQn);
@@ -68,24 +65,40 @@ void dma_lcd_transfer_configure(const uint8_t *buffer8, uint32_t len)
 	REG_SET_BIT(DMA_STREAM->CR, DMA_SxCR_EN_Pos);
 }
 
+/* Stop the stream and its SPI requests. In double-buffer mode the stream is
+ * always circular, so it never stops by itself. */
+static void dma_lcd_stop(void)
+{
+	DMA_Stream_TypeDef *DMA_STREAM = (DMA_Stream_TypeDef *)DMA1_Stream4_BASE;
+
+	REG_CLR_BIT(DMA_STREAM->CR, DMA_SxCR_EN_Pos);
+	REG_CLR_BIT(SPI->CR2, SPI_CR2_TXDMAEN_Pos);
+}
+
 void DMA1_Stream4_IRQHandler()
 {
 	DMA_TypeDef *DMA = (DMA_TypeDef *)DMA_LCD;
-	DMA_Stream_TypeDef *DMA_STREAM = (DMA_Stream_TypeDef *)DMA1_Stream4_BASE;
+
+	if(REG_READ_BIT(DMA->HISR, DMA_HISR_TEIF4_Pos))
+	{
+		/* Bus error: the flag must be cleared here, otherwise the interrupt fires
+		 * again forever. Give up this transfer and report it, so that code waiting
+		 * for dma_done does not hang. */
+		dma_lcd_stop();
+		DMA->HIFCR = DMA_HIFCR_CTEIF4 | DMA_HIFCR_CTCIF4;
+		dma_error = true;
+		dma_done = true;
+		return;
+	}
 
 	if(REG_READ_BIT(DMA->HISR, DMA_HISR_TCIF4_Pos))
 	{
-		REG_SET_BIT(DMA->HIFCR, DMA_HIFCR_CTCIF4_Pos);
+		DMA->HIFCR = DMA_HIFCR_CTCIF4;  /* write-1-to-clear register: plain write */
 
 		if(++s_half >= 2)
 		{
+			dma_lcd_stop();
 			dma_done = true;
-
-			REG_CLR_BIT(DMA_STREAM->CR, DMA_SxCR_EN_Pos);
-			REG_CLR_BIT(SPI->CR2, SPI_CR2_TXDMAEN_Pos);
-			// Disable DMA as it is double booster mode
-			//which cause the circular mode to be enabled.
-			//and it never stop transferring.
 		}
 	}
 }

@@ -6,6 +6,7 @@
 
 #ifdef SPI_LCD_TRANSFER_VIA_DMA
 extern volatile bool dma_done;
+extern volatile bool dma_error;
 #endif
 
 lcd_context_t g_lcd_context = {0};
@@ -24,6 +25,7 @@ rgb565_t img_buff[BUFF_SIZE] = {0};
 #define __enable_spi() REG_SET_BIT(SPI->CR1,SPI_CR1_SPE_Pos)
 #define __disable_spi() do												\
 						{												\
+							while(!REG_READ_BIT(SPI->SR, SPI_SR_TXE_Pos));	\
 							while(REG_READ_BIT(SPI->SR, SPI_SR_BSY_Pos));	\
 							REG_CLR_BIT(SPI->CR1, SPI_CR1_SPE_Pos);		\
 						}while(0)
@@ -64,15 +66,15 @@ void LCD_Pin_Init()
 
 	REG_SET_VAL(LCD_RESX_PORT->MODER, 0x1U, 0x3U, (LCD_RESX_PIN * 2)); // setting reset pin as output.
 	REG_CLR_BIT(LCD_RESX_PORT->OTYPER, LCD_RESX_PIN); //Setting output type as push pull.
-	REG_SET_VAL(LCD_RESX_PORT->OSPEEDR, 0x2U, 0x3U, LCD_RESX_PIN); //output speed as high speed.
+	REG_SET_VAL(LCD_RESX_PORT->OSPEEDR, 0x2U, 0x3U, (LCD_RESX_PIN * 2)); //output speed as high speed.
 
 	REG_SET_VAL(LCD_CSX_PORT->MODER, 0x1U, 0x3U, (LCD_CSX_PIN * 2));  // setting cs pin as output.
 	REG_CLR_BIT(LCD_CSX_PORT->OTYPER, LCD_CSX_PIN); //Setting output type as push pull.
-	REG_SET_VAL(LCD_CSX_PORT->OSPEEDR, 0x2U, 0x3U, LCD_CSX_PIN); //output speed as high speed.
+	REG_SET_VAL(LCD_CSX_PORT->OSPEEDR, 0x2U, 0x3U, (LCD_CSX_PIN * 2)); //output speed as high speed.
 
 	REG_SET_VAL(LCD_DCX_PORT->MODER, 0x1U, 0x3U, (LCD_DCX_PIN * 2));  // setting dc pin as output.
 	REG_CLR_BIT(LCD_DCX_PORT->OTYPER, LCD_DCX_PIN); //Setting output type as push pull.
-	REG_SET_VAL(LCD_DCX_PORT->OSPEEDR, 0x2U, 0x3U, LCD_DCX_PIN); //output speed as high speed.
+	REG_SET_VAL(LCD_DCX_PORT->OSPEEDR, 0x2U, 0x3U, (LCD_DCX_PIN * 2)); //output speed as high speed.
 
 	/*SPI Clock pin configuration*/
 	REG_SET_VAL(LCD_SCL_PORT->MODER, 0x2U, 0x3U, (LCD_SCL_PIN * 2));  // setting SCL pin as alternate function
@@ -89,7 +91,7 @@ void LCD_Pin_Init()
 	/*SDO pin configuration*/
 	REG_SET_VAL(LCD_SDO_PORT->MODER, 0x2U, 0x3U, (LCD_SDO_PIN * 2));  // setting SCL pin as alternate function
 	REG_CLR_BIT(LCD_SDO_PORT->OTYPER, LCD_SDO_PIN); //Setting output type as push pull.
-	REG_SET_VAL(LCD_SDO_PORT->OSPEEDR, 0x2U, 0x3U, LCD_SDO_PIN); //output speed as high speed.
+	REG_SET_VAL(LCD_SDO_PORT->OSPEEDR, 0x2U, 0x3U, (LCD_SDO_PIN * 2)); //output speed as high speed.
 	REG_SET_VAL(LCD_SDO_PORT->AFR[0],0x5U, 0xFU, (LCD_SDO_PIN * 4)); //Alternate function selection for SDI
 
 	/*Keep initial state as high*/
@@ -125,22 +127,25 @@ void LCD_SPI_Enable()
 	__enable_spi();
 }
 
-void delay_50ms()
+/* Busy-wait of AT LEAST 'ms' milliseconds at 168 MHz (one volatile loop pass takes
+ * 6 cycles or more). 'volatile' stops the optimizer from removing the loop. */
+static void lcd_delay_ms(uint32_t ms)
 {
-	for(int i = 0; i < (0xFFFFU * 10U); i++);
+	for(volatile uint32_t i = ms * 28000U; i > 0U; i--);
 }
 
 void LCD_Reset()
 {
 	LCD_RESX_LOW();
-	delay_50ms();
+	lcd_delay_ms(10);
 	LCD_RESX_HIGH();
-	delay_50ms();
+	lcd_delay_ms(120);
 }
 void LCD_Config()
 {
 	uint8_t params[15];
 	LCD_Write_Cmd(ILI9341_SWRESET);
+	lcd_delay_ms(120); //the panel needs time after a software reset
 	LCD_Write_Cmd(ILI9341_POWERB);
 	params[0] = 0x00;
 	params[1] = 0xD9;
@@ -253,8 +258,7 @@ void LCD_Config()
 //	LCD_Write_Data(params, 15);
 
 	LCD_Write_Cmd(ILI9341_SLEEP_OUT); //Exit Sleep
-	delay_50ms();
-	delay_50ms();
+	lcd_delay_ms(120);
 	LCD_Write_Cmd(ILI9341_DISPLAY_ON); //display on
 }
 
@@ -450,6 +454,13 @@ bool LCD_dma_transfer_status_check()
 		return true;
 	}
 	return false;
+}
+
+bool LCD_dma_error_check_and_clear(void)
+{
+	bool error = dma_error;
+	dma_error = false;
+	return error;
 }
 #endif
 

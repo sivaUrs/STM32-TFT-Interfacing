@@ -105,7 +105,7 @@ void SystemClockSetup(void)
 	GPIO_TypeDef *pGPIOA = GPIOA;
 
 	/*setting access control register to set 5 wait cycles.*/
-	REG_SET_VAL(pFLASH->ACR,FLASH_ACR_LATENCY_5WS, FLASH_ACR_LATENCY_Msk, FLASH_ACR_LATENCY_Pos);
+	REG_SET_FIELD(pFLASH->ACR,FLASH_ACR_LATENCY_5WS, FLASH_ACR_LATENCY_Msk, FLASH_ACR_LATENCY_Pos);
 
 	/*Enabling the clock to access power control register*/
 	REG_SET_BIT(pRCC->APB1ENR, RCC_APB1ENR_PWREN_Pos);
@@ -118,35 +118,35 @@ void SystemClockSetup(void)
 	while (REG_READ_BIT(pRCC->CR, RCC_CR_PLLRDY_Pos));
 
 	/*configure PLL registers to get 168MHZ max*/
-	REG_SET_VAL(pRCC->PLLCFGR, 16U, RCC_PLLCFGR_PLLM_Msk, RCC_PLLCFGR_PLLM_Pos);  /*PLL_M*/
-	REG_SET_VAL(pRCC->PLLCFGR, 336U, RCC_PLLCFGR_PLLN_Msk, RCC_PLLCFGR_PLLN_Pos);  /*PLL_N*/
-	REG_SET_VAL(pRCC->PLLCFGR, 0U, RCC_PLLCFGR_PLLP_Msk, RCC_PLLCFGR_PLLP_Pos);  /*PLL_P*/
+	REG_SET_FIELD(pRCC->PLLCFGR, 16U, RCC_PLLCFGR_PLLM_Msk, RCC_PLLCFGR_PLLM_Pos);  /*PLL_M*/
+	REG_SET_FIELD(pRCC->PLLCFGR, 336U, RCC_PLLCFGR_PLLN_Msk, RCC_PLLCFGR_PLLN_Pos);  /*PLL_N*/
+	REG_SET_FIELD(pRCC->PLLCFGR, 0U, RCC_PLLCFGR_PLLP_Msk, RCC_PLLCFGR_PLLP_Pos);  /*PLL_P*/
 
     /* configure AHB and APBx prescalers*/
-	REG_SET_VAL(pRCC->CFGR, RCC_CFGR_HPRE_DIV1,  RCC_CFGR_HPRE_Msk,  RCC_CFGR_HPRE_Pos); /* HCLK 168MHZ no division*/
-  	REG_SET_VAL(pRCC->CFGR, RCC_CFGR_PPRE1_DIV2, RCC_CFGR_PPRE2_Msk, RCC_CFGR_PPRE2_Pos);/* PCLK2 84MHZ HCLK/2*/
-	REG_SET_VAL(pRCC->CFGR, RCC_CFGR_PPRE2_DIV4, RCC_CFGR_PPRE1_Msk, RCC_CFGR_PPRE1_Pos);/* PCLK1 42MHZ HCLK/4 */
+	REG_SET_FIELD(pRCC->CFGR, 0x0U,  RCC_CFGR_HPRE_Msk,  RCC_CFGR_HPRE_Pos); /* HCLK 168MHZ no division*/
+  	REG_SET_FIELD(pRCC->CFGR, 0x4U, RCC_CFGR_PPRE2_Msk, RCC_CFGR_PPRE2_Pos);/* PCLK2 84MHZ HCLK/2*/
+	REG_SET_FIELD(pRCC->CFGR, 0x5U, RCC_CFGR_PPRE1_Msk, RCC_CFGR_PPRE1_Pos);/* PCLK1 42MHZ HCLK/4 */
 
 	/*Turn on PLL and wait for the PLL to be ready*/
 	REG_SET_BIT(pRCC->CR, RCC_CR_PLLON_Pos);
 	while(!REG_READ_BIT(pRCC->CR,RCC_CR_PLLRDY_Pos));
 
 	/*Set system clock source as PLL and wait for the configuration*/
-	REG_SET_VAL(pRCC->CFGR, 0x2U, RCC_CFGR_SW_Msk, RCC_CFGR_SW_Pos);
+	REG_SET_FIELD(pRCC->CFGR, 0x2U, RCC_CFGR_SW_Msk, RCC_CFGR_SW_Pos);
 	while((REG_READ_VAL(pRCC->CFGR, 0x03U, RCC_CFGR_SWS_Pos) != 0x02U));
 
 	/***********This part is clock pll clock verification purposes**************/
 
 	/* setting clock out on MCO1(PA8) pin to make sure 168MHZ clock is getting
 	 * generated in PLL and system clock is 168MHZ*/
-	REG_SET_VAL(pRCC->CFGR, 0x03U,  RCC_CFGR_MCO1_Msk,  RCC_CFGR_MCO1_Pos); /*MCO1 choose PLL as clock source*/
-	REG_SET_VAL(pRCC->CFGR, 0x00U,  RCC_CFGR_MCO1PRE_Msk,  RCC_CFGR_MCO1PRE_Pos); /* Pre Scaler for MCO1. */
+	REG_SET_FIELD(pRCC->CFGR, 0x03U,  RCC_CFGR_MCO1_Msk,  RCC_CFGR_MCO1_Pos); /*MCO1 choose PLL as clock source*/
+	REG_SET_FIELD(pRCC->CFGR, 0x00U,  RCC_CFGR_MCO1PRE_Msk,  RCC_CFGR_MCO1PRE_Pos); /* Pre Scaler for MCO1. */
 
 	REG_SET_BIT(pRCC->AHB1ENR, RCC_AHB1ENR_GPIOAEN_Pos);/*Enabling the clock to port A*/
-	REG_SET_VAL(pGPIOA->MODER, 0x02U, GPIO_MODER_MODER8_Msk, GPIO_MODER_MODER8_Pos);/*GPIO pin 8 mode as Alternate Function*/
-	REG_SET_VAL(pGPIOA->OSPEEDR, 0x03U, GPIO_OSPEEDR_OSPEED8_Msk, GPIO_OSPEEDR_OSPEED8_Pos);/*Set speed as high speed*/
-	REG_SET_VAL(pGPIOA->PUPDR, 0x00U, GPIO_PUPDR_PUPD8_Msk, GPIO_PUPDR_PUPD8_Pos); /* Setting no pull up and no pull down*/
-	REG_SET_VAL(pGPIOA->AFR[1], 0x00U, GPIO_AFRH_AFSEL8_Msk, GPIO_AFRH_AFSEL8_Pos);/*select AF0 as alternate function*/
+	REG_SET_FIELD(pGPIOA->MODER, 0x02U, GPIO_MODER_MODER8_Msk, GPIO_MODER_MODER8_Pos);/*GPIO pin 8 mode as Alternate Function*/
+	REG_SET_FIELD(pGPIOA->OSPEEDR, 0x03U, GPIO_OSPEEDR_OSPEED8_Msk, GPIO_OSPEEDR_OSPEED8_Pos);/*Set speed as high speed*/
+	REG_SET_FIELD(pGPIOA->PUPDR, 0x00U, GPIO_PUPDR_PUPD8_Msk, GPIO_PUPDR_PUPD8_Pos); /* Setting no pull up and no pull down*/
+	REG_SET_FIELD(pGPIOA->AFR[1], 0x00U, GPIO_AFRH_AFSEL8_Msk, GPIO_AFRH_AFSEL8_Pos);/*select AF0 as alternate function*/
 
 	/***********This part is clock pll clock verification purposes**************/
 
@@ -299,6 +299,6 @@ void LCD_fill_display_with_vibgyor()
 		area.y2.whole = total_height-1;
 
 		LCD_display_area_set(&area);
-		LCD_fill_background(&area,colors[i]);
+		LCD_fill_background(&area,colors[6]);   /* leftover rows: extend the last bar */
 	}
 }
