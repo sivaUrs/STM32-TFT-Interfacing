@@ -1,6 +1,6 @@
-# STM32F407 Bare-Metal TFT Display Driver (ILI9341) — v2.2 with DMA
+# STM32F407 Bare-Metal TFT Display Driver (ILI9341 / ST7789) — v2.3 with DMA
 
-A register-level display driver and graphics projects for the **STM32F407VG** microcontroller driving an **ILI9341 TFT LCD** — written from the reference manual and datasheet **without STM32 HAL**, using ST's CMSIS device header for register definitions. The driver is packaged as a reusable BSP static library (`libbsp_lcd.a`) consumed by multiple demo applications.
+A register-level display driver and graphics projects for the **STM32F407VG** microcontroller driving a 240×320 SPI TFT module with an **ILI9341 or ST7789-type** controller — written from the reference manual and datasheet **without STM32 HAL**, using ST's CMSIS device header for register definitions. The driver is packaged as a reusable BSP static library (`libbsp_lcd.a`) consumed by multiple demo applications.
 
 **New in v2.0:** pixel data is streamed to the panel by **DMA (DMA1 Stream 4 → SPI2 TX)** with a transfer-complete interrupt. The CPU only sets up each transfer and is free while the pixels are sent, so the slideshow runs as a **non-blocking super-loop** with animated slide transitions.
 
@@ -30,7 +30,7 @@ A register-level display driver and graphics projects for the **STM32F407VG** mi
 | Item | Details |
 |---|---|
 | MCU board | STM32F407 Discovery (STM32F407VGT6, Cortex-M4 @ 168 MHz) |
-| Display | ILI9341-based TFT LCD, 240×320, RGB565 |
+| Display | 2.8" SPI TFT module, 240×320, RGB565; ILI9341 or ST7789-type controller (`LCD_PANEL_ST7789` in `bsp_lcd.h`) |
 | Interface | SPI2, up to 21 MHz (APB1 42 MHz / 2) — commands by polling, pixel data by DMA |
 | DMA | DMA1 Stream 4, Channel 0 (SPI2_TX), memory → peripheral |
 | Debug probe | On-board ST-LINK |
@@ -79,7 +79,7 @@ Display/
 ## How it works
 
 1. **Clock & GPIO bring-up** — RCC and GPIO registers are programmed directly: 168 MHz system clock from the PLL, peripheral clocks enabled, alternate-function pins configured for SPI2. The PLL's Q output is set to 48 MHz for the TRNG.
-2. **Panel initialization** — `bsp_lcd` sends the ILI9341 power-on sequence (sleep-out, pixel format, memory access control, display-on) as command/parameter transactions over polled 8-bit SPI.
+2. **Panel initialization** — `bsp_lcd` sends the power-on sequence for the selected controller (sleep-out, pixel format, memory access control, display-on) as command/parameter transactions over polled 8-bit SPI.
 3. **Drawing** — the driver exposes window-addressing primitives (column/page address set + memory write). For each image or strip, the CPU sets the window and sends the memory-write command; the pixel data that follows is handed to DMA.
 4. **DMA transfer** — SPI2 switches to 16-bit frames, CSX goes low, and DMA1 Stream 4 streams RGB565 pixels from memory to `SPI2->DR`. The transfer-complete interrupt sets a `dma_done` flag; the driver then waits for the SPI to finish shifting out (BSY = 0), raises CSX and returns SPI2 to 8-bit mode for the next command.
 5. **Slideshow** — images are converted offline from PNG to RGB565 C arrays. `main.c` runs a super-loop: whenever the previous transfer has finished, it starts the next step of the current transition, so the CPU is free while the pixels are sent. SysTick times how long a finished slide stays on screen.
@@ -158,8 +158,12 @@ Projects are STM32CubeIDE projects (arm-none-eabi-gcc):
 
 ## Changelog
 
-### v2.2 — Panel variants and flicker-free wipes
-- **Panel setting:** `LCD_PANEL_ILI9342` in `bsp_lcd.h` selects between ILI9341 panels (`0`) and similar-looking ILI9342-type panels with native 320×240 layout, inverted colors and BGR order (`1`, default). If the picture is rotated by 90° with wrong colors, change this setting.
+### v2.3 — Correct controller setup
+- **Root cause found:** the demo module behaves like an **ST7789**, not an ILI9341. Command `0xC0` is a power setting on the ILI9341 but `LCMCTRL` on the ST7789, where the value `0x1B` swaps rows and columns, inverts the colors and exchanges red and blue. This most likely became visible in v2.1 because the corrected start-up delays let the panel accept the command.
+- `LCD_PANEL_ST7789` in `bsp_lcd.h` now skips the ILI9341-only commands. It replaces the v2.2 setting `LCD_PANEL_ILI9342`, which only compensated for the symptoms.
+- New slideshow demo GIF recorded with this version.
+
+### v2.2 — Flicker-free wipes
 - **Horizontal transitions:** the new image is uncovered in narrow strips and each pixel is written once, which removes the flicker.
 - New slideshow demo GIF.
 

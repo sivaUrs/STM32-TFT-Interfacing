@@ -146,6 +146,8 @@ void LCD_Config()
 	uint8_t params[15];
 	LCD_Write_Cmd(ILI9341_SWRESET);
 	lcd_delay_ms(120); //the panel needs time after a software reset
+
+#if !LCD_PANEL_ST7789   /* ILI9341-only commands, see bsp_lcd.h */
 	LCD_Write_Cmd(ILI9341_POWERB);
 	params[0] = 0x00;
 	params[1] = 0xD9;
@@ -199,10 +201,13 @@ void LCD_Config()
 	params[0]= 0XB7;
 	LCD_Write_Data(params, 1);
 
+#endif
+
 	LCD_Write_Cmd(ILI9341_PIXEL_FORMAT);
 	params[0]= 0x55; //select RGB565
 	LCD_Write_Data(params, 1);
 
+#if !LCD_PANEL_ST7789
 	LCD_Write_Cmd(ILI9341_FRMCTR1);
 	params[0]= 0x00;
 	params[1]= 0x1B;//frame rate = 70
@@ -212,6 +217,7 @@ void LCD_Config()
 	params[0]= 0x0A;
 	params[1]= 0xA2;
 	LCD_Write_Data(params, 2);
+#endif
 
 //	LCD_Write_Cmd(ILI9341_3GAMMA_EN);    // 3Gamma Function Disable
 //	params[0]= 0x02; //LCD_WR_DATA(0x00);
@@ -256,10 +262,6 @@ void LCD_Config()
 //	params[13]= 0x2F;
 //	params[14]= 0x05;
 //	LCD_Write_Data(params, 15);
-
-#if LCD_PANEL_ILI9342
-	LCD_Write_Cmd(ILI9341_DINVON); //this panel shows inverted colors by default
-#endif
 
 	LCD_Write_Cmd(ILI9341_SLEEP_OUT); //Exit Sleep
 	lcd_delay_ms(120);
@@ -333,26 +335,16 @@ void LCD_set_orientation(lcd_context_t *context)
 	if(context->ori.orientation == PORTRAIT)
 	{
 		context->ori.mac_register.whole = 0;
-#if LCD_PANEL_ILI9342
-		context->ori.mac_register.bits.mac_mv = 1;
-		context->ori.mac_register.bits.mac_my = 1;
-		context->ori.mac_register.bits.mac_bgr = 1;
-#else
 		context->ori.mac_register.bits.mac_mx = 1;
 		context->ori.mac_register.bits.mac_my = 1;
 		context->ori.mac_register.bits.mac_bgr = 0;
-#endif
 	}
 	else if(context->ori.orientation == LANDSCAPE)
 	{
 		context->ori.mac_register.whole = 0;
-#if LCD_PANEL_ILI9342
-		context->ori.mac_register.bits.mac_bgr = 1;
-#else
 		context->ori.mac_register.bits.mac_mv = 1;
 		context->ori.mac_register.bits.mac_my = 1;
 		context->ori.mac_register.bits.mac_bgr = 0;
-#endif
 	}
 	LCD_Write_Data((uint8_t *)&(context->ori.mac_register.whole), 1);
 

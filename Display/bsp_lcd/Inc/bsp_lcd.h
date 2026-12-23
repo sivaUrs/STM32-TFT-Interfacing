@@ -23,12 +23,14 @@
 
 #define SPI SPI2
 
-/* Panel variant (the red 2.8" modules look the same but behave differently):
- *   0 = ILI9341, native 240x320
- *   1 = ILI9342-type, native 320x240, inverted colors and BGR order
- * Wrong setting: picture rotated by 90 degrees, 1/4 of the screen unused, wrong colors. */
-#ifndef LCD_PANEL_ILI9342
-#define LCD_PANEL_ILI9342   1
+/* Display controller on the module (the red 2.8" modules are sold with either one):
+ *   0 = ILI9341: send the full ILI9341 power-on sequence
+ *   1 = ST7789-type: send only the commands both controllers share
+ * The ILI9341 power commands must not be sent to an ST7789: 0xC0 (ILI9341 "Power
+ * Control 1") is LCMCTRL there, and the value 0x1B swaps rows and columns, inverts
+ * the colors and exchanges red and blue. */
+#ifndef LCD_PANEL_ST7789
+#define LCD_PANEL_ST7789   1
 #endif
 
 #define LCD_SCL_PIN  GPIO_PIN_13
